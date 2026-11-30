@@ -4,16 +4,21 @@
  *   docker run -d --name hedgerow-mysql-dev -e MYSQL_ROOT_PASSWORD=devpass -p 127.0.0.1:3307:3306 mysql:8.4
  *   TEST_MYSQL_PORT=3307 TEST_MYSQL_PASSWORD=devpass pnpm test
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type {
   BinaryCell,
   CellValue,
+  ColumnDefinition,
   ConnectionParams,
   DriverSession,
   EditRequest,
   ResultColumn,
   RowChange,
   RowsResult,
+  SchemaChange,
+  TableDefinition,
   TableView,
 } from '@shared/driver'
 import { mysqlDriver, tlsOptions } from './index'
@@ -1214,6 +1219,290 @@ describe.skipIf(!port)('mysql driver', () => {
       expect(capped.rows).toHaveLength(10)
       expect(capped.truncated).toBe(true)
       expect(await bio(1)).toBe('last')
+    })
+  })
+
+  describe('changing tables', () => {
+    const SHAPES = 'hedgerow_driver_shapes'
+    /** What MySQL 8.4 answers to SHOW CREATE TABLE for a table with a bit of everything in it. Also a statement that makes one. */
+    const KITCHEN_SINK = readFileSync(join(import.meta.dirname, 'testdata/kitchen-sink.sql'), 'utf8')
+
+    async function run(sql: string) {
+      const result = await session.execute(sql, options)
+      expect(result, sql).not.toMatchObject({ kind: 'error' })
+      return result
+    }
+
+    /** Runs the statements a change comes to, and gives back what was said of it. */
+    async function carryOut(change: SchemaChange) {
+      const plan = await session.planSchemaChange(change)
+      for (const statement of plan.statements) await run(statement)
+      return plan
+    }
+
+    const ref = (table: string) => ({ database: SHAPES, table })
+    const describe_ = async (table: string) => (await session.describeTable(ref(table))).definition
+    const shown = async (table: string) =>
+      String(rows(await session.execute(`SHOW CREATE TABLE \`${SHAPES}\`.\`${table}\``, options)).rows[0][1])
+
+    function column(name: string, type: string, more: Partial<ColumnDefinition> = {}): ColumnDefinition {
+      return { name, type, nullable: true, default: null, autoIncrement: false, comment: '', extra: '', ...more }
+    }
+
+    /** A table as the driver describes it once it exists: everything in it is what it was. */
+    function existing(table: TableDefinition): TableDefinition {
+      return {
+        ...table,
+        columns: table.columns.map((each) => ({ ...each, was: each.name })),
+        indexes: table.indexes.map((each) => ({ ...each, was: each.kind === 'primary' ? 'PRIMARY' : each.name })),
+        foreignKeys: table.foreignKeys.map((each) => ({ ...each, was: each.name })),
+      }
+    }
+
+    beforeAll(async () => {
+      await run(`DROP DATABASE IF EXISTS ${SHAPES}`)
+      await run(`CREATE DATABASE ${SHAPES} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci`)
+      await session.setDatabase(SHAPES)
+      await run('CREATE TABLE kitchen_parent (id INT UNSIGNED PRIMARY KEY, code CHAR(3) NOT NULL, UNIQUE KEY parent_code (code))')
+      await run(KITCHEN_SINK)
+    })
+
+    afterAll(async () => {
+      await session.execute(`DROP DATABASE IF EXISTS ${SHAPES}`, options)
+      await session.setDatabase(DB)
+    })
+
+    it('describes a table completely enough to write every column again', async () => {
+      const before = await shown('kitchen_sink')
+      const { definition, notes } = await session.describeTable(ref('kitchen_sink'))
+      expect(definition.columns).toHaveLength(20)
+      expect(definition.indexes).toHaveLength(10)
+      expect(definition.foreignKeys.map((key) => [key.name, key.references])).toEqual([
+        ['sink_code_fk', { database: SHAPES, table: 'kitchen_parent', columns: ['code'] }],
+        ['sink_parent_fk', { database: SHAPES, table: 'kitchen_parent', columns: ['id'] }],
+      ])
+      expect(notes).toEqual(['This table has 2 check constraints. They are kept as they are.'])
+
+      // MySQL has to be told the whole of a column to change any of it. So every column gets
+      // another comment, and then its own back. If anything about one was not written back,
+      // the table would not say what it said before.
+      const marked = structuredClone(definition)
+      for (const each of marked.columns) each.comment = `${each.comment} (seen)`
+      const there = await carryOut({ kind: 'alter', table: ref('kitchen_sink'), before: definition, after: marked })
+      expect(there.statements).toHaveLength(1)
+      expect(there.warnings).toEqual([])
+      expect((await describe_('kitchen_sink')).columns.map((each) => each.comment)).toEqual(
+        marked.columns.map((each) => each.comment),
+      )
+
+      const back = await carryOut({ kind: 'alter', table: ref('kitchen_sink'), before: marked, after: definition })
+      expect(back.statements).toHaveLength(1)
+      expect(await shown('kitchen_sink')).toBe(before)
+      expect(await describe_('kitchen_sink')).toEqual(definition)
+    })
+
+    it('makes the table it was asked for', async () => {
+      const wanted: TableDefinition = {
+        name: 'returns',
+        comment: "what came back, and why it's here",
+        columns: [
+          column('id', 'int unsigned', { nullable: false, autoIncrement: true }),
+          column('parent_id', 'int unsigned', { nullable: false }),
+          column('reason', 'varchar(60)', { nullable: false, default: "'none \\\\ given'", comment: 'in the customer\'s words' }),
+          column('amount', 'decimal(10,2)', { default: "'0.00'" }),
+          column('at', 'timestamp', { default: 'CURRENT_TIMESTAMP', extra: 'ON UPDATE CURRENT_TIMESTAMP' }),
+        ],
+        indexes: [
+          // In the order the server lists them: the primary key, the unique ones, the rest.
+          { name: '', kind: 'primary', parts: [{ column: 'id' }], extra: '' },
+          { name: 'returns_reason', kind: 'unique', parts: [{ column: 'reason', length: 20 }, { column: 'amount', descending: true }], extra: '' },
+          { name: 'returns_parent', kind: 'index', parts: [{ column: 'parent_id' }], extra: '' },
+        ],
+        foreignKeys: [
+          {
+            name: 'returns_parent_fk',
+            columns: ['parent_id'],
+            references: { database: SHAPES, table: 'kitchen_parent', columns: ['id'] },
+            onDelete: 'CASCADE',
+            onUpdate: 'NO ACTION',
+          },
+        ],
+      }
+      const plan = await carryOut({ kind: 'create', database: SHAPES, table: wanted })
+      expect(plan.statements).toHaveLength(1)
+      expect(await describe_('returns')).toEqual(existing(wanted))
+    })
+
+    it('changes a table in one statement and leaves its rows alone', async () => {
+      await run(
+        `CREATE TABLE stock (
+           id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+           sku VARCHAR(20) NOT NULL COMMENT 'as printed',
+           qty INT NOT NULL DEFAULT 0,
+           bin CHAR(4),
+           note TEXT,
+           parent_id INT UNSIGNED,
+           PRIMARY KEY (id),
+           UNIQUE KEY stock_sku (sku),
+           KEY stock_bin (bin),
+           KEY stock_parent (parent_id)
+         ) COMMENT='before'`,
+      )
+      await run("INSERT INTO stock (sku, qty, bin, note) VALUES ('A-1', 5, 'B001', 'first'), ('A-2', 0, NULL, NULL)")
+      const before = await describe_('stock')
+
+      const after = structuredClone(before)
+      const [id, sku, qty, bin, note, parent] = after.columns
+      sku.name = 'code'
+      sku.type = 'varchar(40)'
+      qty.type = 'bigint'
+      note.name = 'remark'
+      after.columns = [id, parent, { ...column('added_at', 'datetime', { nullable: false, default: 'CURRENT_TIMESTAMP' }) }, sku, note, qty]
+      after.columns.push(column('weight', 'decimal(8,3)', { comment: 'in kilograms' }))
+      void bin
+      after.indexes = [
+        after.indexes[0],
+        { ...after.indexes[1], name: 'stock_code', parts: [{ column: 'code' }] },
+        after.indexes[3],
+        { name: 'stock_qty', kind: 'index', parts: [{ column: 'qty', descending: true }, { column: 'code', length: 5 }], extra: '' },
+      ]
+      after.foreignKeys = [
+        {
+          name: 'stock_parent_fk',
+          columns: ['parent_id'],
+          references: { database: SHAPES, table: 'kitchen_parent', columns: ['id'] },
+          onDelete: 'SET NULL',
+          onUpdate: 'CASCADE',
+        },
+      ]
+      after.comment = 'after'
+      after.name = 'stock_items'
+
+      const plan = await carryOut({ kind: 'alter', table: ref('stock'), before, after })
+      expect(plan.statements).toHaveLength(1)
+      expect(plan.statements[0].split('\n').map((line) => line.trim().replace(/,$/, ''))).toEqual([
+        `ALTER TABLE \`${SHAPES}\`.\`stock\``,
+        // The index on `bin` goes with its only column, so it is not named.
+        'DROP COLUMN `bin`',
+        'RENAME COLUMN `note` TO `remark`',
+        'MODIFY COLUMN `parent_id` int unsigned AFTER `id`',
+        'ADD COLUMN `added_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP AFTER `parent_id`',
+        "CHANGE COLUMN `sku` `code` varchar(40) NOT NULL COMMENT 'as printed'",
+        'MODIFY COLUMN `qty` bigint NOT NULL DEFAULT \'0\' AFTER `remark`',
+        'ADD COLUMN `weight` decimal(8,3) COMMENT \'in kilograms\'',
+        'RENAME INDEX `stock_sku` TO `stock_code`',
+        'ADD INDEX `stock_qty` (`qty` DESC, `code`(5))',
+        `ADD CONSTRAINT \`stock_parent_fk\` FOREIGN KEY (\`parent_id\`) REFERENCES \`${SHAPES}\`.\`kitchen_parent\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE`,
+        "COMMENT = 'after'",
+        `RENAME TO \`${SHAPES}\`.\`stock_items\``,
+      ])
+      expect(plan.warnings).toEqual([
+        'Dropping `bin` deletes every value it holds.',
+        'Views and stored code that name `stock` are not changed, and fail until they name `stock_items`.',
+      ])
+
+      expect(await describe_('stock_items')).toEqual(existing(after))
+      const kept = rows(await session.execute('SELECT id, code, qty, remark FROM stock_items ORDER BY id', options))
+      expect(kept.rows).toEqual([
+        [1, 'A-1', 5, 'first'],
+        [2, 'A-2', 0, null],
+      ])
+    })
+
+    it('replaces a foreign key in two statements, which MySQL needs', async () => {
+      const before = await describe_('stock_items')
+      const after = structuredClone(before)
+      after.foreignKeys[0].onDelete = 'CASCADE'
+      const plan = await carryOut({ kind: 'alter', table: ref('stock_items'), before, after })
+      expect(plan.statements).toHaveLength(2)
+      expect(plan.warnings).toEqual([expect.stringContaining('MySQL cannot replace a foreign key in one statement')])
+      expect((await describe_('stock_items')).foreignKeys).toEqual(after.foreignKeys)
+
+      // In one statement it is refused, which is why there are two.
+      const [drop, add] = plan.statements.map((statement) => statement.split('\n')[1].trim())
+      const together = await session.execute(`ALTER TABLE stock_items ${drop}, ${add}`, options)
+      expect(together).toMatchObject({ kind: 'error', code: 'ER_FK_DUP_NAME' })
+    })
+
+    it('puts columns in the order asked for, whatever that order is', async () => {
+      const names = ['a', 'b', 'c', 'd', 'e', 'f']
+      await run(`CREATE TABLE shuffled (${names.map((name) => `${name} INT`).join(', ')})`)
+      // A fixed sequence that looks random, so a failure can be run again.
+      let seed = 11
+      const next = (below: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % below
+      for (let round = 0; round < 12; round++) {
+        const before = await describe_('shuffled')
+        const wanted = structuredClone(before.columns).filter(() => next(6) > 0)
+        for (let at = wanted.length - 1; at > 0; at--) {
+          const other = next(at + 1)
+          ;[wanted[at], wanted[other]] = [wanted[other], wanted[at]]
+        }
+        if (next(2) === 0) wanted.splice(next(wanted.length + 1), 0, column(`n${round}`, 'int'))
+        if (wanted.length > 1 && next(3) === 0) wanted[next(wanted.length)].name += 'x'
+        if (wanted.length === 0) continue
+        await carryOut({ kind: 'alter', table: ref('shuffled'), before, after: { ...before, columns: wanted } })
+        expect((await describe_('shuffled')).columns.map((each) => each.name), `round ${round}`).toEqual(
+          wanted.map((each) => each.name),
+        )
+      }
+    })
+
+    it('keeps a default that holds a backslash, however the session reads one', async () => {
+      await run("CREATE TABLE paths (id INT PRIMARY KEY, folder VARCHAR(40) NOT NULL DEFAULT 'C:\\\\temp' COMMENT 'a \\\\ in it')")
+      const stored = async () => {
+        await run('DELETE FROM paths')
+        await run('INSERT INTO paths (id) VALUES (1)')
+        return rows(await session.execute('SELECT folder FROM paths', options)).rows[0][0]
+      }
+      expect(await stored()).toBe('C:\\temp')
+
+      await run("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')")
+      try {
+        const before = await describe_('paths')
+        // Written for this session, which takes a backslash as it stands.
+        expect(before.columns[1].default).toBe("'C:\\temp'")
+        expect(before.columns[1].comment).toBe('a \\ in it')
+        const after = structuredClone(before)
+        after.columns[1].type = 'varchar(60)'
+        await carryOut({ kind: 'alter', table: ref('paths'), before, after })
+        expect(await stored()).toBe('C:\\temp')
+        expect((await describe_('paths')).columns[1]).toEqual({ ...before.columns[1], type: 'varchar(60)' })
+      } finally {
+        await run("SET SESSION sql_mode = REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', '')")
+      }
+      expect((await describe_('paths')).columns[1].default).toBe("'C:\\\\temp'")
+    })
+
+    it('renames, empties and drops a table, and drops a view', async () => {
+      await run('CREATE TABLE scrap (id INT PRIMARY KEY AUTO_INCREMENT, note VARCHAR(10))')
+      await run("INSERT INTO scrap (note) VALUES ('a'), ('b')")
+      await run('CREATE VIEW scrap_notes AS SELECT note FROM scrap')
+      const count = async (table: string) => rows(await session.execute(`SELECT COUNT(*) FROM ${table}`, options)).rows[0][0]
+
+      await carryOut({ kind: 'rename', table: ref('scrap'), to: 'scrap heap' })
+      expect(await count('`scrap heap`')).toBe(2)
+      await carryOut({ kind: 'truncate', table: ref('scrap heap') })
+      expect(await count('`scrap heap`')).toBe(0)
+
+      await carryOut({ kind: 'drop', table: ref('scrap_notes'), view: true })
+      await carryOut({ kind: 'drop', table: ref('scrap heap'), view: false })
+      const left = await session.describeDatabase(SHAPES)
+      expect(left.map((table) => table.name)).not.toEqual(expect.arrayContaining(['scrap heap', 'scrap_notes']))
+    })
+
+    it('does not take a view for a table', async () => {
+      await run('CREATE VIEW parent_codes AS SELECT code FROM kitchen_parent')
+      await expect(session.describeTable(ref('parent_codes'))).rejects.toThrow(/is a view, not a table/)
+      await expect(session.describeTable(ref('no_such_table'))).rejects.toThrow(/doesn't exist/)
+    })
+
+    it('refuses a change that cannot be written, in words for a person', async () => {
+      const before = await describe_('kitchen_parent')
+      const after = structuredClone(before)
+      after.columns[1].type = ''
+      await expect(session.planSchemaChange({ kind: 'alter', table: ref('kitchen_parent'), before, after })).rejects.toThrow(
+        '`code` has no type.',
+      )
     })
   })
 })

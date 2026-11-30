@@ -8,7 +8,10 @@ import type {
   EditRequest,
   ExecuteOptions,
   SaveResult,
+  SchemaChange,
+  SchemaPlan,
   StatementResult,
+  TableDesign,
   TableInfo,
   TableRef,
   TableView,
@@ -37,6 +40,8 @@ export interface HostMethods {
   changeView(sessionId: string, view: TableView, change: ViewChange): TableView
   planEdits(sessionId: string, request: EditRequest): string[]
   applyEdits(sessionId: string, statements: string[]): SaveResult
+  describeTable(sessionId: string, table: TableRef): TableDesign
+  planSchemaChange(sessionId: string, change: SchemaChange): SchemaPlan
 }
 
 export type HostMethod = keyof HostMethods

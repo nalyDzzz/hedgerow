@@ -15,13 +15,17 @@ import type {
   ResultEditing,
   RowsResult,
   SaveResult,
+  SchemaChange,
+  SchemaPlan,
   StatementResult,
+  TableDesign,
   TableInfo,
   TableRef,
   TableView,
   ViewChange,
 } from '@shared/driver'
 import { DriverError } from '../error'
+import { parseCreateTable, renamesColumns, schemaPlan } from './ddl'
 import {
   changedView,
   editStatements,
@@ -30,6 +34,7 @@ import {
   isInsert,
   isQuery,
   quoteIdentifier,
+  quoteTable,
   tableQuery,
   writesFile,
   type SqlMode,
@@ -753,6 +758,23 @@ class MysqlSession implements DriverSession {
         'that keeps no transactions stays, and it is not known whether one did.'
       )
     }
+  }
+
+  async describeTable(table: TableRef): Promise<TableDesign> {
+    const rows = await this.internalQuery(`SHOW CREATE TABLE ${quoteTable(table)}`)
+    const written = rows[0]?.[1]
+    // For a view the same statement answers with the view's own definition.
+    if (typeof written !== 'string' || !/^CREATE\s+(?:TEMPORARY\s+)?TABLE\s/i.test(written)) {
+      throw new DriverError(
+        `\`${table.table}\` is a view, not a table. A view is changed by running its CREATE VIEW statement again.`,
+        'NOT_A_TABLE',
+      )
+    }
+    return parseCreateTable(written, table.database, await this.sqlMode())
+  }
+
+  async planSchemaChange(change: SchemaChange): Promise<SchemaPlan> {
+    return schemaPlan(change, { mode: await this.sqlMode(), renamesColumns: renamesColumns(this.serverVersion) })
   }
 
   async close(): Promise<void> {

@@ -76,6 +76,8 @@ const handlers: Handlers = {
   changeView: (sessionId, view, change) => session(sessionId).changeView(view, change),
   planEdits: (sessionId, request) => session(sessionId).planEdits(request),
   applyEdits: (sessionId, statements) => session(sessionId).applyEdits(statements),
+  describeTable: (sessionId, table) => session(sessionId).describeTable(table),
+  planSchemaChange: (sessionId, change) => session(sessionId).planSchemaChange(change),
 }
 
 process.parentPort.on('message', async (event) => {

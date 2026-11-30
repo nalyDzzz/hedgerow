@@ -11,9 +11,61 @@
 
 export type DriverId = 'mysql'
 
+/** What the UI needs to know about a driver to offer its kind of table for editing. */
+export interface DesignHints {
+  /** Column types to offer, as they would be typed. Any other type can still be typed. */
+  types: string[]
+  /** The type a new column starts with. */
+  columnType: string
+  /** The type the numbered key of a new table starts with. */
+  keyType: string
+  /** The kinds of index a table can have besides its primary key, most common first. */
+  indexKinds: Exclude<IndexKind, 'primary'>[]
+  /** What a foreign key can do when the row it points at is deleted or its key changes. The first is the default. */
+  referenceActions: ReferenceAction[]
+}
+
 /** What the UI needs to know about each driver without loading it. */
-export const DRIVER_INFO: Record<DriverId, { label: string; defaultPort: number }> = {
-  mysql: { label: 'MySQL', defaultPort: 3306 },
+export const DRIVER_INFO: Record<DriverId, { label: string; defaultPort: number; design: DesignHints }> = {
+  mysql: {
+    label: 'MySQL',
+    defaultPort: 3306,
+    design: {
+      types: [
+        'int',
+        'bigint',
+        'int unsigned',
+        'bigint unsigned',
+        'smallint',
+        'tinyint',
+        'tinyint(1)',
+        'decimal(10,2)',
+        'double',
+        'float',
+        'varchar(255)',
+        'char(36)',
+        'text',
+        'mediumtext',
+        'longtext',
+        'json',
+        'date',
+        'datetime',
+        'datetime(6)',
+        'timestamp',
+        'time',
+        'year',
+        "enum('a','b')",
+        'binary(16)',
+        'varbinary(255)',
+        'blob',
+        'longblob',
+      ],
+      columnType: 'varchar(255)',
+      keyType: 'int unsigned',
+      indexKinds: ['index', 'unique', 'fulltext', 'spatial'],
+      referenceActions: ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL'],
+    },
+  },
 }
 
 /**
@@ -262,6 +314,113 @@ export interface TableInfo {
   columns: ColumnInfo[]
 }
 
+/**
+ * A column as its table declares it. The type, the default and `extra` are
+ * text in the database's own SQL: the app shows them and hands them back, and
+ * only the driver reads them.
+ */
+export interface ColumnDefinition {
+  name: string
+  /** The name the column has in the database now. Absent for a column that is being added. */
+  was?: string
+  /** The type with its size, as it would be declared: `varchar(255)`, `int unsigned`, `enum('a','b')`. */
+  type: string
+  nullable: boolean
+  /** The default as it would follow DEFAULT: `0`, `'new'`, `CURRENT_TIMESTAMP`. Null for none. */
+  default: string | null
+  /** True when the database numbers the column by itself. */
+  autoIncrement: boolean
+  comment: string
+  /**
+   * Whatever else the declaration says, such as a collation, what happens on
+   * update, or the expression of a generated column. It is written back as it is.
+   */
+  extra: string
+}
+
+export type IndexKind = 'primary' | 'unique' | 'index' | 'fulltext' | 'spatial'
+
+/** One part of an index: a column, or something worked out from the row. */
+export type IndexPart =
+  | {
+      column: string
+      /** Set when only the first characters of the value are indexed. */
+      length?: number
+      descending?: boolean
+    }
+  | {
+      /** In the database's own SQL, without the brackets around it. */
+      expression: string
+      descending?: boolean
+    }
+
+export interface IndexDefinition {
+  /** Empty for the primary key, and for a new index that the database is left to name. */
+  name: string
+  /** The name the index has in the database now. Absent for one that is being added. */
+  was?: string
+  kind: IndexKind
+  parts: IndexPart[]
+  /** Whatever else the declaration says, such as its algorithm or a comment. It is written back as it is. */
+  extra: string
+}
+
+/** What happens to a row when the row its foreign key points at is deleted, or that row's key changes. */
+export type ReferenceAction = 'NO ACTION' | 'RESTRICT' | 'CASCADE' | 'SET NULL' | 'SET DEFAULT'
+
+export interface ForeignKeyDefinition {
+  /** Empty for a new one that the database is left to name. */
+  name: string
+  /** The name the foreign key has in the database now. Absent for one that is being added. */
+  was?: string
+  columns: string[]
+  /** The table pointed at, and its columns in the order of `columns`. */
+  references: TableRef & { columns: string[] }
+  onDelete: ReferenceAction
+  onUpdate: ReferenceAction
+}
+
+/** The parts of a table that can be changed from the app. */
+export interface TableDefinition {
+  name: string
+  comment: string
+  /** In the order the table has them. */
+  columns: ColumnDefinition[]
+  /** The primary key, if there is one, is the index of that kind. */
+  indexes: IndexDefinition[]
+  foreignKeys: ForeignKeyDefinition[]
+}
+
+export interface TableDesign {
+  definition: TableDefinition
+  /**
+   * What else the table holds that cannot be changed here, such as check
+   * constraints, in sentences fit to show a person as-is. It is left as it is.
+   */
+  notes: string[]
+}
+
+/** A change to what a database holds, as opposed to the rows in it. */
+export type SchemaChange =
+  | { kind: 'create'; database: string; table: TableDefinition }
+  /**
+   * `before` is the table as `describeTable` gave it. In `after`, `was` says
+   * which column, index or foreign key each one used to be; whatever `before`
+   * holds that nothing in `after` claims is dropped.
+   */
+  | { kind: 'alter'; table: TableRef; before: TableDefinition; after: TableDefinition }
+  | { kind: 'rename'; table: TableRef; to: string }
+  /** Deletes every row and keeps the table. */
+  | { kind: 'truncate'; table: TableRef }
+  | { kind: 'drop'; table: TableRef; view: boolean }
+
+export interface SchemaPlan {
+  /** The statements that make the change, in the order to run them. Empty when there is nothing to change. */
+  statements: string[]
+  /** What running them loses or puts at risk, in sentences fit to show a person as-is. */
+  warnings: string[]
+}
+
 export interface DriverSession {
   readonly serverVersion: string
   /** Currently selected database, if any. */
@@ -311,6 +470,19 @@ export interface DriverSession {
    * it back the result says so. Never rejects for SQL errors.
    */
   applyEdits(statements: string[]): Promise<SaveResult>
+  /**
+   * A table's columns, indexes and foreign keys as it declares them, complete
+   * enough to write any of them again. Rejects when the definition holds
+   * something the driver does not understand, instead of guessing at it.
+   */
+  describeTable(table: TableRef): Promise<TableDesign>
+  /**
+   * Turns a change to a table into the statements that make it, with what they
+   * lose. Runs nothing. A database that cannot undo such a statement should be
+   * given as few as will do. Rejects when the change cannot be written, such as
+   * a column with no type.
+   */
+  planSchemaChange(change: SchemaChange): Promise<SchemaPlan>
   /** Ends the session. A statement it is still running is interrupted first, not left to finish unseen. */
   close(): Promise<void>
 }
