@@ -12,6 +12,7 @@ import type {
   ViewChange,
 } from '@shared/driver'
 import { plainNumber } from './lib/format'
+import type { LocalOrder } from './lib/order'
 import { changesSchema } from './lib/sql'
 
 const api = window.api
@@ -74,6 +75,11 @@ export interface ResultEntry {
   outside?: number
   /** Text looked for in the rows that are loaded. It narrows what the grid shows and is never sent to the database. */
   find?: string
+  /**
+   * The column the loaded rows are ordered by, when a click on a header ordered them where they are.
+   * Like `find` it changes only what the grid shows: the rows keep their numbers, and nothing is sent to the database.
+   */
+  order?: LocalOrder
   /** How many times a filter or an order put new rows in this entry's place. The grid goes back to the top when it changes. */
   views?: number
 }
@@ -222,6 +228,11 @@ interface State {
   changeView(id: string, change: ViewChange): Promise<void>
   /** Narrows the active result to the loaded rows that contain `text`. Nothing is sent to the database. */
   setFind(id: string, text: string): void
+  /**
+   * Orders the loaded rows of the active result by a column, or with null puts them back in the
+   * order they were loaded in. Nothing is sent to the database.
+   */
+  setOrder(id: string, order: LocalOrder | null): void
 
   /** Stages a new value for a cell of the active result. Nothing is sent to the database. */
   stageCell(id: string, cell: CellRef, value: string | null): void
@@ -883,6 +894,14 @@ export const useStore = create<State>()((set, get) => {
       patchTab(id, (tab) => ({
         results: tab.results.map((entry, index) =>
           index === tab.activeResult ? { ...entry, find: text || undefined } : entry,
+        ),
+      }))
+    },
+
+    setOrder(id, order) {
+      patchTab(id, (tab) => ({
+        results: tab.results.map((entry, index) =>
+          index === tab.activeResult ? { ...entry, order: order ?? undefined } : entry,
         ),
       }))
     },

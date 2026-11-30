@@ -35,7 +35,8 @@ be added without touching the UI.
 - Filter and sort a table without rewriting the query: type a condition and an order above the grid, click a
   column header, or right-click a cell to keep or leave out its value. The database does the filtering, and
   the editor shows the statement that ran
-- Search the rows a query returned. This only looks through the rows that were loaded, and says so
+- Search the rows a query returned, and order them by clicking a column header. Both work on the rows that
+  were loaded, without asking the database again, and say so
 - A color per connection that tints the window, so production never looks like local
 - A notice when a newer version is out, with a button that downloads it
 - Light and dark themes
