@@ -38,7 +38,8 @@ be added without touching the UI.
 - Search the rows a query returned, and order them by clicking a column header. Both work on the rows that
   were loaded, without asking the database again, and say so
 - A color per connection that tints the window, so production never looks like local
-- A notice when a newer version is out, with a button that downloads it
+- A notice when a newer version is out. On Windows and Linux it downloads the update, checks it, and
+  installs it when you say so
 - Light and dark themes
 
 Values are shown exactly as stored: large integers and decimals keep every digit, and dates are not
@@ -72,10 +73,24 @@ asks for one extra step the first time:
 
 Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
 
-Hedgerow tells you when a newer version is out and offers its download; it does not install anything by
-itself. To find out, it asks GitHub which release is the latest. That request names the app and nothing
-else: no version, no system, nothing about you or your databases. You can turn the check off where it is
-shown, by clicking the version number in the bottom right corner.
+### Updates
+
+Hedgerow tells you when a newer version is out. Nothing is downloaded or installed until you choose it.
+
+- **Windows and Linux:** **Download and install** fetches the new version and checks it against the
+  SHA-256 checksum published with the release. Then **Restart now** closes Hedgerow, installs the update and
+  opens it again, or **Later** installs it the next time you close Hedgerow. Your saved connections are kept.
+  Open tabs are not, and the notice says what a restart would close.
+- **macOS:** the notice hands the new `.dmg` to your browser, and you replace the app yourself. Installing
+  from inside the app waits for a signed build
+  ([#28](https://github.com/nalyDzzz/hedgerow/issues/28)).
+- A copy that was not put in place by the installer, such as an unpacked folder on Windows or an AppImage in
+  a folder you cannot write to, also gets the download through the browser.
+
+To find out about a new version, Hedgerow asks GitHub which release is the latest. That request names the
+app and nothing else: no version, no system, nothing about you or your databases. Downloading an update says
+no more than that. You can turn the check off where it is shown, by clicking the version number in the
+bottom right corner.
 
 ## Run it from source
 
@@ -135,8 +150,8 @@ Planned, roughly in this order:
   ([#4](https://github.com/nalyDzzz/hedgerow/issues/4)) drivers
 - Export results to CSV and JSON ([#5](https://github.com/nalyDzzz/hedgerow/issues/5))
 - Connections through an SSH tunnel ([#6](https://github.com/nalyDzzz/hedgerow/issues/6))
-- Signed installers ([#7](https://github.com/nalyDzzz/hedgerow/issues/7)) and installing an update without
-  leaving the app ([#8](https://github.com/nalyDzzz/hedgerow/issues/8))
+- Signed installers ([#7](https://github.com/nalyDzzz/hedgerow/issues/7)), and with them installing an
+  update without leaving the app on macOS ([#28](https://github.com/nalyDzzz/hedgerow/issues/28))
 - Optional AI help that uses your own Claude or Codex account
   ([#9](https://github.com/nalyDzzz/hedgerow/issues/9))
 
