@@ -273,7 +273,8 @@ function parseColumn(source: string, table: string, item: Piece[], mode: SqlMode
   const column: ColumnDefinition = {
     name: name.text,
     was: name.text,
-    type: written(source, item.slice(1, at)),
+    // An ENUM lists strings, which the session has to read as the values they are.
+    type: forSession(written(source, item.slice(1, at)), mode),
     nullable: true,
     default: null,
     autoIncrement: false,
@@ -507,7 +508,7 @@ export function plainType(type: string): string {
 
 /** True for a type that holds text, and so has a character set and a collation. */
 function holdsText(type: string): boolean {
-  return /^(?:national |n)?(?:var)?char\b|^(?:tiny|medium|long)?text\b|^(?:enum|set)\b|^long varchar\b/.test(plainType(type))
+  return /^(?:national |n)?(?:var)?char(?:acter)?\b|^(?:tiny|medium|long)?text\b|^(?:enum|set|long)\b/.test(plainType(type))
 }
 
 /** Everything after a column's name in its declaration. */
@@ -709,7 +710,11 @@ function holdsAll(before: TypeShape, after: TypeShape): boolean {
     const whole = (shape: TypeShape) => size(shape, 0, 10) - size(shape, 1, 0)
     return size(after, 1, 0) >= size(before, 1, 0) && whole(after) >= whole(before)
   }
-  if (kind === 'approximate number') return before.base === after.base || after.base !== 'float'
+  if (kind === 'approximate number') {
+    // Given digits, as in FLOAT(7,4), it holds no more than those.
+    const sized = after.sizes.length > 0 && after.sizes.join() !== before.sizes.join()
+    return !sized && (before.base === after.base || after.base !== 'float')
+  }
   if (/^(?:datetime|timestamp|time)$/.test(kind)) return size(after, 0, 0) >= size(before, 0, 0)
   if (kind === 'enum' || kind === 'set') return before.sizes.every((member) => after.sizes.includes(member))
   // The same type with every size at least as large, as BIT(1) to BIT(8).
