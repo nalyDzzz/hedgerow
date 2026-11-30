@@ -5,7 +5,10 @@ import type {
   RowChange,
   RowsResult,
   SaveResult,
+  SchemaChange,
+  SchemaPlan,
   StatementResult,
+  TableDesign,
   TableInfo,
   TableRef,
   TableView,
@@ -161,6 +164,28 @@ export interface PlannedSave {
   statements: string[]
 }
 
+/** The window that is open over the app to change what a database holds, as opposed to its rows. */
+export type SchemaDialogState =
+  | { kind: 'create'; connectionId: string; database: string }
+  | { kind: 'alter'; connectionId: string; table: TableRef }
+  | { kind: 'rename' | 'truncate' | 'drop'; connectionId: string; table: TableRef; view: boolean }
+
+/** How running the statements of a change to a table went. */
+export type SchemaOutcome =
+  | { ok: true }
+  | {
+      ok: false
+      message: string
+      /** Driver-specific code, e.g. `ER_DUP_FIELDNAME`. */
+      code?: string
+      /**
+       * How many statements ran before the one that failed. They stay in force:
+       * a database does not take back a statement that changes a table.
+       */
+      done: number
+      connectionLost?: boolean
+    }
+
 /** Asked before something in a tab would be thrown away: changes made in a grid, or an open transaction. */
 export interface DiscardPrompt {
   tabId: string
@@ -186,6 +211,7 @@ interface State {
   dialog: DialogState
   inspectorOpen: boolean
   discardPrompt: DiscardPrompt | null
+  schemaDialog: SchemaDialogState | null
 
   loadConnections(): Promise<void>
   saveConnection(input: ConnectionInput): Promise<SavedConnection>
@@ -246,6 +272,19 @@ interface State {
 
   setDialog(dialog: DialogState): void
   setInspectorOpen(open: boolean): void
+
+  setSchemaDialog(dialog: SchemaDialogState | null): void
+  /** A table's columns, indexes and foreign keys as it declares them. */
+  describeTable(connectionId: string, table: TableRef): Promise<TableDesign>
+  /** The statements that would make a change to a table, with what they lose. Runs nothing. */
+  planSchemaChange(connectionId: string, change: SchemaChange): Promise<SchemaPlan>
+  /**
+   * Runs those statements one after the other on a session of their own, and
+   * stops at the first that fails. The tree is read again afterwards either way.
+   */
+  applySchemaChange(connectionId: string, database: string, statements: string[]): Promise<SchemaOutcome>
+  /** Interrupts a change to a table that is running, such as one that waits for a lock. */
+  cancelSchemaChange(): Promise<void>
 }
 
 export const SYSTEM_DATABASES = new Set(['information_schema', 'mysql', 'performance_schema', 'sys'])
@@ -257,6 +296,8 @@ let resultCounter = 0
 let newRowCounter = 0
 /** What to carry on with if the person agrees to discard their changes. */
 let afterDiscard: (() => void) | null = null
+/** The session a change to a table is running on, while one is. */
+let schemaSession: string | null = null
 /** Shows a statement the app wrote in a tab's editor. Set by the editor, which the store knows nothing else about. */
 let showInEditor: (tabId: string, sql: string) => void = () => {}
 
@@ -567,6 +608,25 @@ export const useStore = create<State>()((set, get) => {
     }
   }
 
+  /**
+   * Asks something of the session behind the tree. If that session's connection has
+   * gone it gets another, once, so that a server restarted meanwhile is not an error.
+   */
+  const onTreeSession = async <T,>(connectionId: string, ask: (sessionId: string) => Promise<T>): Promise<T> => {
+    await get().connect(connectionId)
+    const sessionId = get().live[connectionId]?.sessionId
+    if (!sessionId) throw new Error(get().live[connectionId]?.error ?? 'This connection is not open.')
+    try {
+      return await ask(sessionId)
+    } catch (error) {
+      if (await api.sessions.usable(sessionId).catch(() => false)) throw error
+      await get().refreshConnection(connectionId)
+      const again = get().live[connectionId]?.sessionId
+      if (!again || again === sessionId) throw error
+      return ask(again)
+    }
+  }
+
   /** Opens a tab on a table's rows. The driver writes the statement: it knows how its database quotes a name. */
   const openTable = async (connectionId: string, table: TableRef) => {
     await get().connect(connectionId)
@@ -594,6 +654,7 @@ export const useStore = create<State>()((set, get) => {
     dialog: { mode: 'closed' },
     inspectorOpen: false,
     discardPrompt: null,
+    schemaDialog: null,
 
     async loadConnections() {
       const connections = await api.connections.list()
@@ -1085,6 +1146,54 @@ export const useStore = create<State>()((set, get) => {
 
     setInspectorOpen(open) {
       set({ inspectorOpen: open })
+    },
+
+    setSchemaDialog(dialog) {
+      set({ schemaDialog: dialog })
+    },
+
+    describeTable(connectionId, table) {
+      return onTreeSession(connectionId, (sessionId) => api.sessions.describeTable(sessionId, table))
+    },
+
+    planSchemaChange(connectionId, change) {
+      return onTreeSession(connectionId, (sessionId) => api.sessions.planSchemaChange(sessionId, change))
+    },
+
+    async applySchemaChange(connectionId, database, statements) {
+      let sessionId: string | null = null
+      let done = 0
+      try {
+        // A session of its own: a change to a large table can take a while, or wait for a lock,
+        // and the tree and the tabs should not wait with it.
+        sessionId = (await api.sessions.open(connectionId, database)).sessionId
+        schemaSession = sessionId
+        for (const sql of statements) {
+          const result = await api.sessions.execute(sessionId, sql, { rowLimit: 1 })
+          if (result.kind === 'error') {
+            return {
+              ok: false,
+              message: result.message,
+              code: result.code,
+              done,
+              ...(result.connectionLost ? { connectionLost: true } : {}),
+            }
+          }
+          done += 1
+        }
+        return { ok: true }
+      } catch (error) {
+        return { ok: false, message: message(error), done }
+      } finally {
+        schemaSession = null
+        if (sessionId) void api.sessions.close(sessionId).catch(() => {})
+        // Whatever came of it, the tree shows what the database holds now.
+        void get().loadSchema(connectionId, database, true)
+      }
+    },
+
+    async cancelSchemaChange() {
+      if (schemaSession) await api.sessions.cancel(schemaSession).catch(() => {})
     },
   }
 })
