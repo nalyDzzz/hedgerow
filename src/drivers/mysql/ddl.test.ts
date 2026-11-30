@@ -276,6 +276,19 @@ describe('reading what SHOW CREATE TABLE answers', () => {
       "varchar(40) CHARACTER SET latin1 COLLATE latin1_bin NOT NULL DEFAULT 'it''s \\ here' " +
         "COMMENT 'has ''quotes'', a \\ and a\nnew line'",
     )
+    // The members of an ENUM are strings too, and so is what an index or a generated column may hold.
+    const written = [
+      'CREATE TABLE `t` (',
+      "  `kind` enum('a\\\\b','c') NOT NULL,",
+      "  `made` varchar(9) GENERATED ALWAYS AS (concat(`kind`,_utf8mb4'\\\\')) VIRTUAL,",
+      "  KEY `k` (`kind`) COMMENT 'a \\\\ here'",
+      ') ENGINE=InnoDB',
+    ].join('\n')
+    const read = (mode: DdlContext['mode']) => parseCreateTable(written, 'shop', mode).definition
+    expect(read(context.mode).columns[0].type).toBe("enum('a\\\\b','c')")
+    expect(read(literal.mode).columns[0].type).toBe("enum('a\\b','c')")
+    expect(read(literal.mode).columns[1].extra).toBe("GENERATED ALWAYS AS (concat(`kind`,_utf8mb4'\\')) VIRTUAL")
+    expect(read(literal.mode).indexes[0].extra).toBe("COMMENT 'a \\ here'")
   })
 
   it('refuses a definition it does not understand, instead of guessing', () => {
@@ -330,7 +343,7 @@ describe('writing a column', () => {
       'varchar(9) CHARACTER SET latin1 COLLATE latin1_bin ON UPDATE CURRENT_TIMESTAMP',
     )
     expect(columnDeclaration(column('c', 'int', { extra }), context)).toBe('int ON UPDATE CURRENT_TIMESTAMP')
-    for (const type of ['CHAR(3)', 'text', 'LONGTEXT', "enum('a')", "set('a')"]) {
+    for (const type of ['CHAR(3)', 'text', 'LONGTEXT', "enum('a')", "set('a')", 'character varying(9)', 'nvarchar(9)']) {
       expect(columnDeclaration(column('c', type, { extra: 'CHARSET latin1' }), context)).toBe(`${type} CHARSET latin1`)
     }
   })
@@ -785,6 +798,8 @@ describe('what a change of type can cost', () => {
     safe('decimal(10,2)', 'decimal(12,2)')
     safe('decimal(10,2)', 'decimal(12,4)')
     safe('float', 'double')
+    safe('float(7,4)', 'float')
+    safe('double', 'double precision')
     safe('datetime', 'datetime(6)')
     safe('date', 'datetime')
     safe("enum('a','b')", "enum('a','b','c')")
@@ -804,6 +819,8 @@ describe('what a change of type can cost', () => {
     risky('decimal(12,2)', 'decimal(10,2)', less)
     risky('decimal(12,4)', 'decimal(12,2)', less)
     risky('double', 'float', less)
+    risky('float', 'float(5,2)', less)
+    risky('double', 'double(10,2)', less)
     risky('datetime(6)', 'datetime', less)
     risky("enum('a','b')", "enum('a')", less)
     risky('bit(8)', 'bit(1)', less)
