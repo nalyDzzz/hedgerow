@@ -1,7 +1,16 @@
 import type { ReactNode } from 'react'
-import { Search, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Search, X } from 'lucide-react'
 import { formatCount, plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
+
+/** The column the loaded rows are ordered by, as the bar says it. */
+export interface ShownOrder {
+  /** The column's name. */
+  name: string
+  direction: 'asc' | 'desc'
+  /** False when the database could put the same rows in another order, as it can for text. */
+  exact: boolean
+}
 
 interface FindBarProps {
   /** The text being looked for. Empty when nothing is. */
@@ -13,19 +22,41 @@ interface FindBarProps {
   /** More rows exist in the database than were loaded. */
   truncated: boolean
   onFind(text: string): void
+  /** Set while a click on a column header has the loaded rows in another order. */
+  order?: ShownOrder | null
+  /** Puts the rows back in the order they were loaded in. */
+  onClearOrder?(): void
   children?: ReactNode
 }
 
 /**
- * Looks through the rows that are already loaded. It is not a query: nothing
- * is sent to the database, and a row beyond the row limit cannot be found
- * here. The bar says so for as long as a search is on.
+ * What a search or an order made here covers, and what it does not. Said for
+ * as long as either is on, because both look like something the database did.
  */
-export function FindBar({ find, matches, loaded, truncated, onFind, children }: FindBarProps) {
+function scopeOf(searched: boolean, order: ShownOrder | null, loaded: number, truncated: boolean): string {
+  const done = searched && order ? 'searched and ordered' : searched ? 'searched' : 'ordered'
+  const text = order && !order.exact ? ' Text is put in dictionary order, which may not be the order its collation gives.' : ''
+  if (truncated) {
+    // The first thing to know: the lowest value on screen may not be the lowest there is.
+    return order
+      ? `Only the first ${formatCount(loaded)} rows are ${done}. The database holds more, and they may belong among these.${text}`
+      : `Rows beyond the first ${formatCount(loaded)} are in the database and are not searched.`
+  }
+  // What is least expected goes first, since the end of the line is the first thing a narrow window cuts off.
+  return `${done[0].toUpperCase()}${done.slice(1)} here, in the rows that were loaded.${text} The database is not asked again.`
+}
+
+/**
+ * Looks through the rows that are already loaded, and says what order a click
+ * on a column header has put them in. Neither is a query: nothing is sent to
+ * the database, and a row beyond the row limit is neither found nor ordered
+ * here. The bar says so for as long as a search or an order is on.
+ */
+export function FindBar({ find, matches, loaded, truncated, onFind, order = null, onClearOrder, children }: FindBarProps) {
+  const active = Boolean(find) || order !== null
   // Kept short enough to be read whole beside the box, and said in full on hover in case it is not.
-  const scope = truncated
-    ? `Rows beyond the first ${formatCount(loaded)} are in the database and are not searched.`
-    : 'Searched here, in the rows that were loaded. The database is not asked again.'
+  const scope = active ? scopeOf(Boolean(find), order, loaded, truncated) : ''
+  const Arrow = order?.direction === 'desc' ? ArrowDown : ArrowUp
   return (
     <div className="flex h-8 shrink-0 items-center gap-2.5 border-b border-border bg-card pl-2 pr-1.5 text-[12px]">
       <Search className={cn('size-3.5 shrink-0', find ? 'text-foreground' : 'text-faint')} />
@@ -61,11 +92,37 @@ export function FindBar({ find, matches, loaded, truncated, onFind, children }: 
           </button>
         )}
       </div>
-      {find ? (
-        <span className="flex min-w-0 items-baseline gap-2" role="status">
-          <span className="shrink-0 font-medium">
-            {formatCount(matches)} of {plural(loaded, 'loaded row')}
-          </span>
+      {active ? (
+        <span className="flex min-w-0 items-center gap-2" role="status">
+          {find && (
+            <span className="shrink-0 font-medium">
+              {formatCount(matches)} of {plural(loaded, 'loaded row')}
+            </span>
+          )}
+          {order && (
+            <span
+              className="flex h-6 min-w-0 shrink-0 items-center gap-1 rounded-sm border border-border-strong bg-background pl-1.5 pr-0.5 font-medium"
+              title={
+                `The loaded rows are ordered by ${order.name}, ` +
+                `${order.direction === 'asc' ? 'from the lowest up' : 'from the highest down'}. ` +
+                `NULL counts as the lowest value, so it comes ${order.direction === 'asc' ? 'first' : 'last'}.`
+              }
+            >
+              <Arrow className="size-3 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+              <span className="sr-only">Ordered by</span>
+              <span className="max-w-[180px] truncate">{order.name}</span>
+              <span className="sr-only">{order.direction === 'asc' ? ', lowest first' : ', highest first'}</span>
+              <button
+                type="button"
+                title="Put the rows back in the order they were loaded in"
+                aria-label="Put the rows back in the order they were loaded in"
+                className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={onClearOrder}
+              >
+                <X className="size-3" />
+              </button>
+            </span>
+          )}
           <span
             className={cn('truncate', truncated ? 'font-medium text-foreground' : 'text-muted-foreground')}
             title={scope}

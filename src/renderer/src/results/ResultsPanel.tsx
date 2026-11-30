@@ -1,9 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, LoaderCircle, Lock, PanelRight, Pencil, Plus } from 'lucide-react'
-import type { ErrorResult, OkResult, RowsResult } from '@shared/driver'
+import type { CellValue, ErrorResult, OkResult, RowsResult } from '@shared/driver'
 import { Button } from '@/components/ui/button'
 import { ResizeHandle } from '@/components/ResizeHandle'
 import { cellText, formatCount, formatDuration, plural } from '@/lib/format'
+import { orderIsExact, orderRows } from '@/lib/order'
 import { MOD, cn, modalOpen, shortcut } from '@/lib/utils'
 import {
   CONNECTION_LOST,
@@ -155,6 +156,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     cancel,
     changeView,
     setFind,
+    setOrder,
   } = useStore.getState()
   const [inspectorWidth, setInspectorWidth] = useState(380)
   /** The cell the grid asked the value panel to edit, as "row:column", and which request that was. */
@@ -171,22 +173,34 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const added = staged?.added ?? []
   const stored = rowsResult?.rows.length ?? 0
 
-  // A tab that shows one table is filtered by the database. Any other result can only be searched
-  // where it is, in the rows that were loaded. The two are kept apart so neither is taken for the other.
+  // A tab that shows one table is filtered and ordered by the database. Any other result can only be
+  // searched and ordered where it is, in the rows that were loaded. The two are kept apart so neither
+  // is taken for the other.
   const table = tab.table
   const find = table ? '' : (entry?.find ?? '')
   // Typing stays quick on a large result: the rows catch up a moment later.
   const lookedFor = useDeferredValue(find).trim().toLowerCase()
+  const order = table || !rowsResult?.columns[entry?.order?.column ?? -1] ? null : (entry?.order ?? null)
+  const orderColumn = order?.column
+  const orderDirection = order?.direction
+  /** The loaded rows by number, in the order a click on a header put them in. */
+  const ordered = useMemo(
+    () =>
+      rowsResult && orderColumn !== undefined && orderDirection !== undefined
+        ? orderRows(rowsResult.rows, rowsResult.columns[orderColumn], orderColumn, orderDirection)
+        : undefined,
+    [rowsResult, orderColumn, orderDirection],
+  )
   const visible = useMemo(() => {
-    if (!rowsResult || !lookedFor) return undefined
-    const kept: number[] = []
-    rowsResult.rows.forEach((row, index) => {
-      if (row.some((value) => cellText(value).toLowerCase().includes(lookedFor))) kept.push(index)
-    })
-    return kept
-  }, [rowsResult, lookedFor])
+    if (!rowsResult || !lookedFor) return ordered
+    const contains = (row: CellValue[]) => row.some((value) => cellText(value).toLowerCase().includes(lookedFor))
+    const { rows } = rowsResult
+    // Searched in the order they stand in, so what is found stays in that order.
+    return (ordered ?? rows.map((_, index) => index)).filter((index) => contains(rows[index]))
+  }, [rowsResult, lookedFor, ordered])
 
-  const inView = (row: number) => row >= stored || !visible || visible.includes(row)
+  // An order moves rows and hides none.
+  const inView = (row: number) => row >= stored || !lookedFor || !visible || visible.includes(row)
   const selected =
     rowsResult && tab.selected && tab.selected.row < stored + added.length && inView(tab.selected.row)
       ? tab.selected
@@ -196,7 +210,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   // The header shows an arrow only while the order in force is the one a click on it made.
   const sorted = table && tab.sorted?.orderBy === tab.view.orderBy ? tab.sorted : null
   const sortedColumn = sorted && rowsResult ? rowsResult.columns.findIndex((c) => c.source?.column === sorted.column) : -1
-  const sort = sorted && sortedColumn >= 0 ? { column: sortedColumn, direction: sorted.direction } : null
+  // In a table tab that is the order the database was asked for. Anywhere else it is the one made here.
+  const sort = table ? (sorted && sortedColumn >= 0 ? { column: sortedColumn, direction: sorted.direction } : null) : order
   /** The columns a filter or an order can be asked for by a click, when the rows are a table's and nothing is running. */
   const viewColumns = table && rowsResult && !tab.running ? rowsResult.columns : null
   const changes = countChanges(staged)
@@ -397,10 +412,26 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             loaded={stored}
             truncated={rowsResult.truncated}
             onFind={(text) => setFind(tab.id, text)}
+            order={
+              order && {
+                name: rowsResult.columns[order.column].name,
+                direction: order.direction,
+                exact: orderIsExact(rowsResult.columns[order.column]),
+              }
+            }
+            onClearOrder={() => setOrder(tab.id, null)}
           >
             <StatementButton
               sql={entry.sql}
-              note={find ? 'The search is not part of it. It only narrows the rows shown here.' : undefined}
+              note={
+                find && order
+                  ? 'The search and the order are not part of it. They only change the rows shown here.'
+                  : find
+                    ? 'The search is not part of it. It only narrows the rows shown here.'
+                    : order
+                      ? 'The order is not part of it. It only moves the rows shown here.'
+                      : undefined
+              }
             />
           </FindBar>
         )
@@ -467,19 +498,23 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               onDuplicateRow={(row) => duplicateRow(tab.id, row)}
               visible={visible}
               emptyNote={
-                visible?.length === 0 ? `None of the ${plural(stored, 'loaded row')} contains “${find.trim()}”.` : undefined
-              }
-              startOver={`${entry.views ?? 0}:${lookedFor}`}
-              sort={sort}
-              onSort={
-                viewColumns
-                  ? (column) => {
-                      const now = sort?.column === column ? sort.direction : null
-                      // Lowest first, then highest first, then back to the table's own order.
-                      const direction = now === null ? 'asc' : now === 'asc' ? 'desc' : null
-                      void changeView(tab.id, { kind: 'sort', column: viewColumns[column], direction })
-                    }
+                lookedFor && visible?.length === 0
+                  ? `None of the ${plural(stored, 'loaded row')} contains “${find.trim()}”.`
                   : undefined
+              }
+              startOver={`${entry.views ?? 0}:${lookedFor}:${order ? `${order.column}${order.direction}` : ''}`}
+              sort={sort}
+              sortsLoaded={!table}
+              onSort={
+                table && !viewColumns
+                  ? undefined
+                  : (column) => {
+                      const now = sort?.column === column ? sort.direction : null
+                      // Lowest first, then highest first, then back to the order the rows came in.
+                      const direction = now === null ? 'asc' : now === 'asc' ? 'desc' : null
+                      if (viewColumns) void changeView(tab.id, { kind: 'sort', column: viewColumns[column], direction })
+                      else setOrder(tab.id, direction && { column, direction })
+                    }
               }
               onFilter={
                 viewColumns

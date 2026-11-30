@@ -44,7 +44,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/menu'
-import { copyText, formatBytes, isBinary } from '@/lib/format'
+import { copyText, formatBytes, formatCount, isBinary } from '@/lib/format'
+import { canOrder } from '@/lib/order'
 import { MOD, cn, shortcut } from '@/lib/utils'
 import type { CellRef, NewRow, StagedChanges } from '@/store'
 
@@ -126,6 +127,8 @@ interface GridRowProps {
   deleted: boolean
   /** For a new row: what each cell says until it is given a value. */
   unset?: (string | null)[]
+  /** The rows were put in another order here, so a row's number is no longer where it stands. */
+  moved?: boolean
 }
 
 const GridRow = memo(function GridRow({
@@ -138,6 +141,7 @@ const GridRow = memo(function GridRow({
   edits,
   deleted,
   unset,
+  moved,
 }: GridRowProps) {
   return (
     <div
@@ -150,7 +154,16 @@ const GridRow = memo(function GridRow({
       data-new={row === undefined || undefined}
       style={{ top, width: 'var(--grid-width)' }}
     >
-      <div className="grid-gutter" title={row === undefined ? 'A new row, not saved yet' : undefined}>
+      <div
+        className="grid-gutter"
+        title={
+          row === undefined
+            ? 'A new row, not saved yet'
+            : moved
+              ? `Row ${formatCount(index + 1)} as the statement returned it`
+              : undefined
+        }
+      >
         {row === undefined ? '+' : index + 1}
       </div>
       {columns.map((column, col) => {
@@ -304,9 +317,10 @@ interface ResultsGridProps {
   onAddRow(): void
   onDuplicateRow(row: number): void
   /**
-   * The rows of the result to show, by their number in it and in rising order,
-   * when a search has narrowed them. Rows keep their numbers, so what is staged
-   * for one stays with it. New rows are always shown.
+   * The rows of the result to show, by their number in it and in the order to
+   * draw them, when a search has narrowed them or an order has moved them. Rows
+   * keep their numbers, so what is staged for one stays with it. New rows are
+   * always shown, after the others.
    */
   visible?: number[]
   /** Said in place of the rows when there are none to show. */
@@ -320,6 +334,11 @@ interface ResultsGridProps {
   sort?: { column: number; direction: 'asc' | 'desc' } | null
   /** Present when a click on a header can order the rows by that column. */
   onSort?(column: number): void
+  /**
+   * True when that click orders the rows that are loaded, where they are. False
+   * when it asks the database for them again, which only a stored column can be named for.
+   */
+  sortsLoaded?: boolean
   /** Present when the rows can be narrowed to those that hold a value in a column, or to those that do not. */
   onFilter?(column: number, value: CellValue, exclude: boolean): void
 }
@@ -343,6 +362,7 @@ export function ResultsGrid({
   startOver,
   sort,
   onSort,
+  sortsLoaded = false,
   onFilter,
 }: ResultsGridProps) {
   const scroller = useRef<HTMLDivElement>(null)
@@ -363,24 +383,25 @@ export function ResultsGrid({
   /**
    * A row is known by its number in the result, which is what selection and
    * staged changes use. Its position is where it is drawn, counted from the
-   * top. The two only differ while a search hides some rows.
+   * top. The two only differ while a search hides some rows or an order has moved them.
    */
   const rowAt = (position: number) =>
     position >= showing ? rows.length + (position - showing) : visible ? visible[position] : position
-  /** -1 for a row a search has hidden. */
+  /** Where each row of the result is drawn, while that is not simply its number. -1 for one a search has hidden. */
+  const positions = useMemo(() => {
+    if (!visible) return null
+    const drawn = new Int32Array(rows.length).fill(-1)
+    visible.forEach((row, position) => {
+      drawn[row] = position
+    })
+    return drawn
+  }, [visible, rows.length])
   const positionOf = (row: number) => {
     if (row >= rows.length) return showing + (row - rows.length)
-    if (!visible) return row
-    let low = 0
-    let high = visible.length - 1
-    while (low <= high) {
-      const middle = (low + high) >> 1
-      if (visible[middle] === row) return middle
-      if (visible[middle] < row) low = middle + 1
-      else high = middle - 1
-    }
-    return -1
+    return positions ? (positions[row] ?? -1) : row
   }
+  /** The rows stand in an order made here, so a row's number no longer says where it is. */
+  const moved = sortsLoaded && Boolean(sort)
   const unset = useMemo(() => unsetLabels(result), [result])
 
   const columns = useMemo<ColumnDef<typeof features, Row>[]>(
@@ -654,8 +675,9 @@ export function ResultsGrid({
                 const column = result.columns[index]
                 const fixed = editing !== undefined && !editing.editable.includes(index)
                 const name = column.table ? `${column.table}.${column.name}` : column.name
-                // Only a column the table stores can be put after ORDER BY by its name.
-                const sortable = onSort !== undefined && column.source !== undefined
+                // Only a column the table stores can be put after ORDER BY by its name. The rows that
+                // are loaded can be ordered by any column whose values are loaded whole.
+                const sortable = onSort !== undefined && (sortsLoaded ? canOrder(column) : column.source !== undefined)
                 const sorted = sort?.column === index ? sort.direction : undefined
                 const Arrow = sorted === 'desc' ? ArrowDown : ArrowUp
                 return (
@@ -674,9 +696,15 @@ export function ResultsGrid({
                         ? sorted === 'asc'
                           ? '\nClick to order from the highest down.'
                           : sorted === 'desc'
-                            ? '\nClick to take the order away.'
-                            : '\nClick to order the rows by it.'
-                        : '')
+                            ? sortsLoaded
+                              ? '\nClick to put the rows back in the order they were loaded in.'
+                              : '\nClick to take the order away.'
+                            : sortsLoaded
+                              ? '\nClick to order the loaded rows by it. The database is not asked again.'
+                              : '\nClick to order the rows by it.'
+                        : onSort !== undefined && sortsLoaded
+                          ? '\nOnly the start of a binary value is loaded, so the rows cannot be ordered by it here.'
+                          : '')
                     }
                     onMouseDown={() => (draggedEdge.current = false)}
                     // Letting go of a column's edge over its header is the end of a drag, not a click on it.
@@ -756,6 +784,7 @@ export function ResultsGrid({
                   // A row that will be deleted shows what is stored, struck through.
                   edits={deleted ? undefined : staged?.cells[index]}
                   deleted={deleted}
+                  moved={moved}
                 />
               )
             })}
