@@ -32,6 +32,10 @@ be added without touching the UI.
   it runs, and a save is one transaction that takes effect only if every statement changes exactly one row.
   A new row sets only the cells you fill in, and leaves the rest to the table's defaults. Tables whose
   engine cannot undo a change, such as MyISAM, are read-only in the grid
+- Create a table or change one without writing the statement by hand: columns, the primary key, indexes and
+  foreign keys. Right-click a table or a database in the tree. The exact statement is shown as you edit,
+  anything that would lose data is called out before it runs, and a change to a table is one statement that
+  happens whole or not at all. Rename, empty and drop a table from the same menu
 - Filter and sort a table without rewriting the query: type a condition and an order above the grid, click a
   column header, or right-click a cell to keep or leave out its value. The database does the filtering, and
   the editor shows the statement that ran
@@ -128,7 +132,6 @@ in `package.json` differ. Read the draft, edit its notes, and publish it from th
 
 Planned, roughly in this order:
 
-- Change a table's structure from the app ([#11](https://github.com/nalyDzzz/hedgerow/issues/11))
 - Query history ([#2](https://github.com/nalyDzzz/hedgerow/issues/2))
 - PostgreSQL ([#3](https://github.com/nalyDzzz/hedgerow/issues/3)) and SQLite
   ([#4](https://github.com/nalyDzzz/hedgerow/issues/4)) drivers
@@ -190,7 +193,8 @@ Return anything that would lose precision as a string.
 
 A driver also writes every statement the app generates, because each database quotes names and values its
 own way, and it decides which results can be edited. `src/drivers/mysql/sql.ts` is where MySQL's statements
-are put together.
+for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and writes the
+statements that change one.
 
 ## License
 
