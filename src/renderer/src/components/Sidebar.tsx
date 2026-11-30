@@ -2,14 +2,18 @@ import { useState, type ReactNode } from 'react'
 import {
   ChevronRight,
   Database,
+  Eraser,
   Eye,
   KeyRound,
   LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
+  Rows3,
   SquareTerminal,
   Table2,
+  TableProperties,
+  TextCursorInput,
   Trash2,
   Unplug,
 } from 'lucide-react'
@@ -129,29 +133,65 @@ function TableNode({ connectionId, database, table }: { connectionId: string; da
   const key = `t:${connectionId}:${database}:${table.name}`
   const expanded = useStore((state) => Boolean(state.expanded[key]))
   const selected = useStore((state) => state.selectedNode === key)
-  const { toggleNode, selectNode, newTab } = useStore.getState()
-  const Icon = table.type === 'view' ? Eye : Table2
+  const { toggleNode, selectNode, newTab, setSchemaDialog } = useStore.getState()
+  const view = table.type === 'view'
+  const Icon = view ? Eye : Table2
+  const ref = { database, table: table.name }
+  // What the server keeps for itself is looked at here, and changed with a statement by someone who means to.
+  const system = SYSTEM_DATABASES.has(database)
+  const open = () => newTab(connectionId, { database, title: table.name, table: ref, run: true })
 
   return (
     <>
-      <TreeRow
-        depth={2}
-        expanded={expanded}
-        icon={<Icon className="size-3.5 shrink-0 text-muted-foreground" />}
-        label={table.name}
-        title={`${table.name} (${table.type}). Double-click to open its rows.`}
-        selected={selected}
-        onToggle={() => toggleNode(key)}
-        onClick={() => selectNode(key)}
-        onDoubleClick={() =>
-          newTab(connectionId, {
-            database,
-            title: table.name,
-            table: { database, table: table.name },
-            run: true,
-          })
-        }
-      />
+      <ContextMenu onOpenChange={(shown) => shown && selectNode(key)}>
+        <ContextMenuTrigger asChild>
+          <div>
+            <TreeRow
+              depth={2}
+              expanded={expanded}
+              icon={<Icon className="size-3.5 shrink-0 text-muted-foreground" />}
+              label={table.name}
+              title={`${table.name} (${table.type}). Double-click to open its rows, right-click for more.`}
+              selected={selected}
+              onToggle={() => toggleNode(key)}
+              onClick={() => selectNode(key)}
+              onDoubleClick={open}
+            />
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={open}>
+            <Rows3 />
+            Open rows
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          {!view && (
+            <ContextMenuItem disabled={system} onSelect={() => setSchemaDialog({ kind: 'alter', connectionId, table: ref })}>
+              <TableProperties />
+              Modify table…
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem disabled={system} onSelect={() => setSchemaDialog({ kind: 'rename', connectionId, table: ref, view })}>
+            <TextCursorInput />
+            Rename…
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          {!view && (
+            <ContextMenuItem
+              destructive
+              disabled={system}
+              onSelect={() => setSchemaDialog({ kind: 'truncate', connectionId, table: ref, view })}
+            >
+              <Eraser />
+              Truncate…
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem destructive disabled={system} onSelect={() => setSchemaDialog({ kind: 'drop', connectionId, table: ref, view })}>
+            <Trash2 />
+            {view ? 'Drop view…' : 'Drop table…'}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
       {expanded &&
         table.columns.map((column) => (
           <TreeRow
@@ -177,29 +217,53 @@ function DatabaseNode({ connectionId, database, live }: { connectionId: string; 
   const key = `d:${connectionId}:${database}`
   const expanded = useStore((state) => Boolean(state.expanded[key]))
   const selected = useStore((state) => state.selectedNode === key)
-  const { toggleNode, selectNode, loadSchema, newTab } = useStore.getState()
+  const { toggleNode, selectNode, loadSchema, newTab, setSchemaDialog } = useStore.getState()
   const schema = live.schemas[database]
 
   return (
     <>
-      <TreeRow
-        depth={1}
-        expanded={expanded}
-        dimmed={SYSTEM_DATABASES.has(database)}
-        icon={<Database className="size-3.5 shrink-0 text-muted-foreground" />}
-        label={database}
-        trailing={
-          schema?.status === 'loading' ? <LoaderCircle className="size-3 animate-spin text-faint" /> : undefined
-        }
-        title={`${database}. Double-click for a new query on it.`}
-        selected={selected}
-        onToggle={() => {
-          toggleNode(key)
-          if (!expanded) void loadSchema(connectionId, database)
-        }}
-        onClick={() => selectNode(key)}
-        onDoubleClick={() => newTab(connectionId, { database })}
-      />
+      <ContextMenu onOpenChange={(shown) => shown && selectNode(key)}>
+        <ContextMenuTrigger asChild>
+          <div>
+            <TreeRow
+              depth={1}
+              expanded={expanded}
+              dimmed={SYSTEM_DATABASES.has(database)}
+              icon={<Database className="size-3.5 shrink-0 text-muted-foreground" />}
+              label={database}
+              trailing={
+                schema?.status === 'loading' ? <LoaderCircle className="size-3 animate-spin text-faint" /> : undefined
+              }
+              title={`${database}. Double-click for a new query on it, right-click for more.`}
+              selected={selected}
+              onToggle={() => {
+                toggleNode(key)
+                if (!expanded) void loadSchema(connectionId, database)
+              }}
+              onClick={() => selectNode(key)}
+              onDoubleClick={() => newTab(connectionId, { database })}
+            />
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={() => newTab(connectionId, { database })}>
+            <SquareTerminal />
+            New query
+          </ContextMenuItem>
+          <ContextMenuItem
+            disabled={SYSTEM_DATABASES.has(database)}
+            onSelect={() => setSchemaDialog({ kind: 'create', connectionId, database })}
+          >
+            <Table2 />
+            New table…
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => void loadSchema(connectionId, database, true)}>
+            <RefreshCw />
+            Refresh
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
       {expanded && schema?.status === 'failed' && (
         <Note depth={2} tone="error">
           {schema.error}

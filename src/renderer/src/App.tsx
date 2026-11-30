@@ -9,6 +9,7 @@ import { TitleBar } from '@/components/TitleBar'
 import { UpdateDialog } from '@/components/UpdateDialog'
 import { Workspace } from '@/components/Workspace'
 import { modalOpen } from '@/lib/utils'
+import { SchemaDialogs } from '@/schema/SchemaDialogs'
 import { useActiveConnection, useActiveTab, useStore } from '@/store'
 import { useUpdates } from '@/updates'
 
@@ -78,6 +79,7 @@ export function App() {
       <StatusBar />
       <ConnectionDialog />
       <DiscardChangesDialog />
+      <SchemaDialogs />
       <UpdateDialog />
     </div>
   )
