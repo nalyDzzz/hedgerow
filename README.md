@@ -87,9 +87,14 @@ Hedgerow tells you when a newer version is out. Nothing is downloaded or install
   a folder you cannot write to, also gets the download through the browser.
 
 To find out about a new version, Hedgerow asks GitHub which release is the latest. That request names the
-app and nothing else: no version, no system, nothing about you or your databases. Downloading an update says
-no more than that. You can turn the check off where it is shown, by clicking the version number in the
-bottom right corner.
+app and nothing else: no version, no system, nothing about you or your databases. You can turn the check off
+where it is shown, by clicking the version number in the bottom right corner.
+
+Downloading an update is two more requests, made only once you choose **Download and install**: one for the
+release's checksums and one for the installer for your system. Like any download, they show GitHub which
+files were asked for, and so which version is being fetched and which system it is for. They carry nothing
+else: the same three headers as the check, with no version of the copy that is running and nothing about you
+or your databases.
 
 ## Run it from source
 
