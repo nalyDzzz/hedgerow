@@ -99,6 +99,8 @@ export function registerIpc({ store, host, updater, window }: Context): void {
       changeView: (sessionId, view, change) => host.call('changeView', sessionId, view, change),
       planEdits: (sessionId, request) => host.call('planEdits', sessionId, request),
       applyEdits: (sessionId, statements) => host.call('applyEdits', sessionId, statements),
+      describeTable: (sessionId, table) => host.call('describeTable', sessionId, table),
+      planSchemaChange: (sessionId, change) => host.call('planSchemaChange', sessionId, change),
     },
 
     updates: {

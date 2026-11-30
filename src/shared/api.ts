@@ -7,7 +7,10 @@ import type {
   EditRequest,
   ExecuteOptions,
   SaveResult,
+  SchemaChange,
+  SchemaPlan,
   StatementResult,
+  TableDesign,
   TableInfo,
   TableRef,
   TableView,
@@ -131,6 +134,10 @@ export interface AppApi {
     planEdits(sessionId: string, request: EditRequest): Promise<string[]>
     /** Runs planned statements in one transaction that commits only if each changes exactly one row. */
     applyEdits(sessionId: string, statements: string[]): Promise<SaveResult>
+    /** A table's columns, indexes and foreign keys as it declares them. */
+    describeTable(sessionId: string, table: TableRef): Promise<TableDesign>
+    /** The statements that would make a change to a table, with what they lose. Nothing is run. */
+    planSchemaChange(sessionId: string, change: SchemaChange): Promise<SchemaPlan>
   }
   updates: {
     /** The version that is running. */
@@ -186,6 +193,8 @@ export const API_CHANNELS = [
   'sessions:changeView',
   'sessions:planEdits',
   'sessions:applyEdits',
+  'sessions:describeTable',
+  'sessions:planSchemaChange',
   'updates:current',
   'updates:check',
   'updates:download',
