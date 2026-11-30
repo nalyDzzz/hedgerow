@@ -601,6 +601,56 @@ describe('changing a table', () => {
     expect(alter(before, changed((draft) => (draft.columns[2].type = 'VARCHAR( 60 )'))).warnings).toEqual([])
   })
 
+  it('warns when text is put into a character set that may not hold it', () => {
+    /** What is said of a text column whose Extra goes from one thing to another. */
+    const said = (from: string, to: string, type = 'varchar(20)') => {
+      const start = table([column('name', 'varchar(20)', { extra: from })])
+      return alter(start, table([column('name', type, { extra: to })])).warnings
+    }
+    const lost = 'A character the new one cannot hold is replaced with a question mark or the change is refused, depending on how strict the server is set to be.'
+    expect(said('CHARACTER SET utf8mb4 COLLATE utf8mb4_bin', 'CHARACTER SET latin1')).toEqual([
+      `\`name\` changes its character set from utf8mb4 to latin1. ${lost}`,
+    ])
+    // A collation says which set it belongs to. With neither, the column has the table's.
+    expect(said('', 'COLLATE latin1_bin')).toEqual([`\`name\` changes its character set from the table's own to latin1. ${lost}`])
+    expect(said('CHARSET utf8mb4', '')).toEqual([`\`name\` changes its character set from utf8mb4 to the table's own. ${lost}`])
+    expect(said('COLLATE utf8mb4_bin', 'CHARACTER SET utf8')).toEqual([
+      `\`name\` changes its character set from utf8mb4 to utf8mb3. ${lost}`,
+    ])
+
+    // Nothing is lost going to the set that holds every character, or staying in the same one.
+    expect(said('CHARACTER SET latin1', 'CHARACTER SET utf8mb4')).toEqual([])
+    expect(said('', 'COLLATE utf8mb4_unicode_ci')).toEqual([])
+    expect(said('COLLATE utf8mb4_bin', 'COLLATE utf8mb4_unicode_ci')).toEqual([])
+    expect(said('CHARACTER SET utf8 COLLATE utf8_bin', 'CHARACTER SET `utf8mb3`')).toEqual([])
+    expect(said('COLLATE latin1_bin', 'COLLATE latin1_bin ON UPDATE CURRENT_TIMESTAMP')).toEqual([])
+    // A change of type says what it does by itself, once.
+    expect(said('CHARACTER SET latin1', 'CHARACTER SET latin1', 'int')).toEqual([expect.stringContaining('Every value is converted')])
+    expect(said('CHARACTER SET utf8mb4', 'CHARACTER SET latin1', 'varchar(5)')).toEqual([expect.stringContaining('holds less')])
+  })
+
+  it('renames columns in a chain, a swap or a ring, which the server takes in one statement', () => {
+    const letters = table(['a', 'b', 'c'].map((name) => column(name, 'int')), { indexes: [index('by_b', ['b'])] })
+    const renamed = (names: Record<string, string>, indexed: string) =>
+      table(
+        letters.columns.map((each) => ({ ...each, name: names[each.name] ?? each.name })),
+        { indexes: [index('by_b', [indexed])] },
+      )
+    // Each name is the one the column has now, whatever another column is about to be called.
+    expect(alter(letters, renamed({ a: 'b', b: 'd' }, 'd')).clauses).toEqual(['RENAME COLUMN `a` TO `b`', 'RENAME COLUMN `b` TO `d`'])
+    expect(alter(letters, renamed({ a: 'b', b: 'a' }, 'a')).clauses).toEqual(['RENAME COLUMN `a` TO `b`', 'RENAME COLUMN `b` TO `a`'])
+    expect(alter(letters, renamed({ a: 'b', b: 'c', c: 'a' }, 'c')).clauses).toEqual([
+      'RENAME COLUMN `a` TO `b`',
+      'RENAME COLUMN `b` TO `c`',
+      'RENAME COLUMN `c` TO `a`',
+    ])
+    // The index on what was `b` is the server's to follow, and is not written again.
+    expect(alter(letters, renamed({ a: 'b', b: 'a' }, 'a'), { ...context, renamesColumns: false }).clauses).toEqual([
+      'CHANGE COLUMN `a` `b` int',
+      'CHANGE COLUMN `b` `a` int',
+    ])
+  })
+
   it('leaves an index alone that the server keeps up by itself', () => {
     // A renamed column is followed, and a dropped one is taken out of its indexes.
     const after = changed((draft) => {

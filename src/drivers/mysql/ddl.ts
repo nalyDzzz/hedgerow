@@ -736,6 +736,44 @@ export function typeChangeRisk(name: string, before: string, after: string): str
     : `\`${name}\` changes from ${before.trim()} to ${after.trim()}. Every value is converted, and one that does not fit ${outcome}`
 }
 
+/**
+ * The character set a column's declaration names, by itself or through its
+ * collation, in lower case. Null when it names none and has the table's own.
+ */
+function characterSetOf(column: ColumnDefinition, context: DdlContext): string | null {
+  const { charset } = sortExtras(column.extra, scan(column.extra, context.mode.backslashEscapes).pieces)
+  let throughCollation: string | null = null
+  for (const clause of charset) {
+    const words = clause.trim().split(/\s+/)
+    const name = words.at(-1)!.replace(/^[`'"]|[`'"]$/g, '').toLowerCase()
+    // A collation is named after its character set: utf8mb4_0900_ai_ci, latin1_bin.
+    const set = /^collate$/i.test(words[0]) ? name.split('_')[0] : name
+    // Two names for one set.
+    const known = set === 'utf8' ? 'utf8mb3' : set
+    if (!/^collate$/i.test(words[0])) return known
+    throughCollation = known
+  }
+  return throughCollation
+}
+
+/**
+ * What giving a column another character set may do to the text it holds, or
+ * null when it stays the same set or goes to one that holds every character.
+ * A change of collation alone orders the text differently and converts nothing.
+ */
+export function characterSetRisk(old: ColumnDefinition, now: ColumnDefinition, context: DdlContext): string | null {
+  // A column that starts or stops holding text is converted as a whole, and warned of as that.
+  if (!holdsText(old.type) || !holdsText(now.type)) return null
+  const from = characterSetOf(old, context)
+  const to = characterSetOf(now, context)
+  if (from === to || to === 'utf8mb4') return null
+  const said = (set: string | null) => set ?? "the table's own"
+  return (
+    `\`${now.name}\` changes its character set from ${said(from)} to ${said(to)}. A character the new one cannot ` +
+    'hold is replaced with a question mark or the change is refused, depending on how strict the server is set to be.'
+  )
+}
+
 // ---- Changing a table ----------------------------------------------------
 
 /** The places in `values` of a longest run that only rises. Those are the ones that can stay where they are. */
@@ -808,7 +846,7 @@ function alterTable(change: Extract<SchemaChange, { kind: 'alter' }>, context: D
     const changed = declaration !== columnDeclaration({ ...old, name: column.name }, context)
     const isRenamed = old.name !== column.name
     if (changed) {
-      const risk = typeChangeRisk(column.name, old.type, column.type)
+      const risk = typeChangeRisk(column.name, old.type, column.type) ?? characterSetRisk(old, column, context)
       if (risk) warnings.push(risk)
       if (old.nullable && !column.nullable) {
         warnings.push(

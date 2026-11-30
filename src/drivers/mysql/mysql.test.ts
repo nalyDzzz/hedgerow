@@ -21,6 +21,7 @@ import type {
   TableDefinition,
   TableView,
 } from '@shared/driver'
+import { schemaPlan } from './ddl'
 import { mysqlDriver, tlsOptions } from './index'
 
 const port = Number(process.env.TEST_MYSQL_PORT)
@@ -1488,6 +1489,61 @@ describe.skipIf(!port)('mysql driver', () => {
       await carryOut({ kind: 'drop', table: ref('scrap heap'), view: false })
       const left = await session.describeDatabase(SHAPES)
       expect(left.map((table) => table.name)).not.toEqual(expect.arrayContaining(['scrap heap', 'scrap_notes']))
+    })
+
+    // Either way of renaming, since which one is written depends on how old the server is.
+    it.each([
+      ['RENAME COLUMN', true],
+      ['CHANGE COLUMN', false],
+    ])('renames columns in a chain, a swap and a ring with %s, and each keeps its values', async (_clause, renamesColumns) => {
+      await run('DROP TABLE IF EXISTS ring')
+      await run('CREATE TABLE ring (a INT, b INT, c INT, d INT, KEY by_b (b))')
+      await run('INSERT INTO ring VALUES (1, 2, 3, 4)')
+
+      /** Gives columns other names in one statement, and reads the row back under them. */
+      const rename = async (names: Record<string, string>, more?: (after: TableDefinition) => void) => {
+        const before = await describe_('ring')
+        const after = structuredClone(before)
+        for (const each of after.columns) each.name = names[each.name] ?? each.name
+        for (const each of after.indexes) {
+          for (const part of each.parts) if ('column' in part) part.column = names[part.column] ?? part.column
+        }
+        more?.(after)
+        const plan = schemaPlan(
+          { kind: 'alter', table: ref('ring'), before, after },
+          { mode: { backslashEscapes: true }, renamesColumns },
+        )
+        expect(plan.statements).toHaveLength(1)
+        await run(plan.statements[0])
+        const row = rows(await session.execute('SELECT * FROM ring', options))
+        return Object.fromEntries(row.columns.map((each, at) => [each.name, row.rows[0][at]]))
+      }
+      /** The column the index is on, which began as `b` and holds 2. */
+      const indexed = async () => (await describe_('ring')).indexes[0].parts
+
+      // A chain: `a` takes the name `b` has, in the statement that gives `b` another.
+      expect(await rename({ a: 'b', b: 'e' })).toEqual({ b: 1, e: 2, c: 3, d: 4 })
+      expect(await indexed()).toEqual([{ column: 'e' }])
+      // A swap.
+      expect(await rename({ b: 'e', e: 'b' })).toEqual({ e: 1, b: 2, c: 3, d: 4 })
+      expect(await indexed()).toEqual([{ column: 'b' }])
+      // A ring of three.
+      expect(await rename({ e: 'b', b: 'c', c: 'e' })).toEqual({ b: 1, c: 2, e: 3, d: 4 })
+      expect(await indexed()).toEqual([{ column: 'c' }])
+      // And a swap in which one column also changes its type, with another moved to the front.
+      const mixed = await rename({ b: 'c', c: 'b' }, (after) => {
+        after.columns[0].type = 'bigint'
+        after.columns.unshift(after.columns.pop()!)
+      })
+      expect(mixed).toEqual({ d: 4, c: 1, b: 2, e: 3 })
+      expect(Object.keys(mixed)).toEqual(['d', 'c', 'b', 'e'])
+      expect((await describe_('ring')).columns.map((each) => [each.name, each.type])).toEqual([
+        ['d', 'int'],
+        ['c', 'bigint'],
+        ['b', 'int'],
+        ['e', 'int'],
+      ])
+      expect(await indexed()).toEqual([{ column: 'b' }])
     })
 
     it('does not take a view for a table', async () => {
