@@ -322,12 +322,15 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               counting={tab.counting}
               countProblem={entry.countProblem}
               busy={tab.running}
-              onPage={(target) => void turnPage(tab.id, target)}
+              onPage={(target) => void turnPage(tab.id, entry.id, target)}
               onCount={async (then) => {
-                const total = await countRows(tab.id)
+                // The count and the page that follows it are for this result, whichever is on screen by then.
+                const { id: entryId } = entry
+                const total = await countRows(tab.id, entryId)
                 if (then !== 'last' || total === undefined) return
-                const last = lastPage(offset, tab.rowLimit, total)
-                if (last !== offset) void turnPage(tab.id, last)
+                const limit = useStore.getState().tabs.find((each) => each.id === tab.id)?.rowLimit ?? tab.rowLimit
+                const last = lastPage(offset, limit, total)
+                if (last !== offset) void turnPage(tab.id, entryId, last)
               }}
             />
             {tab.running && !tab.counting ? (
@@ -496,7 +499,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               <p className="mt-0.5 text-[12px] text-muted-foreground">
                 The statement returns fewer rows than it did, or fewer than the count said.
               </p>
-              <Button className="mt-3" disabled={tab.running} onClick={() => void turnPage(tab.id, 0)}>
+              <Button className="mt-3" disabled={tab.running} onClick={() => void turnPage(tab.id, entry.id, 0)}>
                 Back to the first page
               </Button>
               <Statement sql={entry.sql} />
