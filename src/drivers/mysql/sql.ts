@@ -431,3 +431,40 @@ export function isQuery(sql: string): boolean {
   const start = LEADING_SPACE_AND_COMMENTS.exec(sql)?.[0].length ?? 0
   return /^(?:\(|(?:select|table|with)\b)/i.test(sql.slice(start))
 }
+
+/** A statement without the space and the semicolons after it, ready to have something put after it or around it. */
+export function statementBody(sql: string): string {
+  return sql.replace(/[\s;]+$/, '')
+}
+
+/**
+ * A query with a LIMIT after it that has the server pass over `offset` rows
+ * and return at most `count`, so that a later page of a large result is not
+ * sent in full only to be read past. Null when a LIMIT cannot simply go at the
+ * end: the query has one of its own, has a clause that must come after it,
+ * such as FOR UPDATE, or puts its rows somewhere with INTO. Such a query is
+ * paged by reading past the rows before the page instead.
+ */
+export function pagedQuery(sql: string, offset: number, count: number): string | null {
+  if (!isQuery(sql)) return null
+  const body = statementBody(sql)
+  // A comment that is never closed would take in the LIMIT too.
+  if (/\/\*(?![\s\S]*\*\/)/.test(body)) return null
+  // Read both ways a session may read a string: a quote that only one of them closes could hide a word.
+  const plain = [true, false].every((backslashEscapes) => {
+    let depth = 0
+    for (const token of tokenize(body, { backslashEscapes })) {
+      if (token.kind === 'symbol') {
+        if (token.text === '(') depth += 1
+        else if (token.text === ')') depth -= 1
+        // A second statement, which the LIMIT would end up on.
+        else if (token.text === ';') return false
+      } else if (depth === 0 && token.kind === 'word' && /^(?:LIMIT|INTO|FOR|LOCK|PROCEDURE)$/i.test(token.text)) {
+        return false
+      }
+    }
+    return depth === 0
+  })
+  // On a line of its own, so that a comment at the end of the query ends before it.
+  return plain ? `${body}\nLIMIT ${Math.floor(offset)}, ${Math.floor(count)}` : null
+}

@@ -35,6 +35,7 @@ export interface HostMethods {
   describeDatabase(sessionId: string, database: string): TableInfo[]
   setDatabase(sessionId: string, database: string): void
   execute(sessionId: string, sql: string, options: ExecuteOptions): StatementResult
+  countRows(sessionId: string, sql: string): number
   cancel(sessionId: string): void
   tableQuery(sessionId: string, table: TableRef, view?: TableView): string
   changeView(sessionId: string, view: TableView, change: ViewChange): TableView

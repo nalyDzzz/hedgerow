@@ -171,6 +171,17 @@ export interface RowsResult {
   rows: CellValue[][]
   /** True when more rows existed than were returned. */
   truncated: boolean
+  /**
+   * How many rows of the statement's result come before the first one here,
+   * when they were passed over to read a later page. Absent for the first page.
+   */
+  offset?: number
+  /**
+   * True when the statement can be run again to read another page of its rows,
+   * with `ExecuteOptions.offset`, or to count them with `DriverSession.countRows`.
+   * Only a statement that just reads can: running it again changes nothing.
+   */
+  pageable?: boolean
   /** Present when changes to these rows can be written back. */
   editing?: ResultEditing
   /** When they cannot: why, in a sentence fit to show a person as-is. */
@@ -220,6 +231,13 @@ export type StatementResult = (RowsResult | OkResult | ErrorResult) & {
 export interface ExecuteOptions {
   /** Maximum rows returned for a statement that has no LIMIT of its own. */
   rowLimit: number
+  /**
+   * Rows of the result to pass over before the first one returned, to read a
+   * later page of a result the row limit cut short. The statement runs from the
+   * start again: the rows before the page are read and let go, and the statement
+   * itself is not changed. Absent or zero for the first page.
+   */
+  offset?: number
 }
 
 /**
@@ -440,6 +458,13 @@ export interface DriverSession {
   setDatabase(database: string): Promise<void>
   /** Runs exactly one statement. Never rejects for SQL errors; returns an `ErrorResult`. */
   execute(sql: string, options: ExecuteOptions): Promise<StatementResult>
+  /**
+   * How many rows a statement returns with no row limit, for one whose result
+   * is `pageable`. Runs it again, and can be stopped with `cancel` like any
+   * statement. Rejects for a statement that does more than read, and with the
+   * database's error for one that fails.
+   */
+  countRows(sql: string): Promise<number>
   /**
    * Interrupts the statement that is running, if any. The session stays usable,
    * and a statement that starts afterwards is never the one interrupted.

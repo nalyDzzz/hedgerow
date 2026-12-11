@@ -129,6 +129,78 @@ describe.skipIf(!port)('mysql driver', () => {
     expect(result.truncated).toBe(false)
   })
 
+  describe('pages', () => {
+    const numbers = (result: RowsResult) => result.rows.map((row) => row[0])
+    const range = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => from + n)
+
+    it('reads a later page of a result the limit cut short, and says where it starts', async () => {
+      const first = rows(await session.execute('SELECT n FROM many ORDER BY n', { rowLimit: 20 }))
+      expect(first).toMatchObject({ truncated: true, pageable: true })
+      expect(first.offset).toBeUndefined()
+
+      const second = rows(await session.execute('SELECT n FROM many ORDER BY n', { rowLimit: 20, offset: 20 }))
+      expect(numbers(second)).toEqual(range(20, 40))
+      expect(second).toMatchObject({ truncated: true, offset: 20, pageable: true })
+
+      const last = rows(await session.execute('SELECT n FROM many ORDER BY n', { rowLimit: 20, offset: 40 }))
+      expect(numbers(last)).toEqual(range(40, 50))
+      expect(last.truncated).toBe(false)
+
+      const past = rows(await session.execute('SELECT n FROM many ORDER BY n', { rowLimit: 20, offset: 60 }))
+      expect(past.rows).toEqual([])
+      expect(past).toMatchObject({ truncated: false, offset: 60 })
+    })
+
+    it('pages a query that cannot take a LIMIT at the end by reading past the rows before the page', async () => {
+      const locked = rows(await session.execute('SELECT n FROM many ORDER BY n FOR SHARE', { rowLimit: 20, offset: 20 }))
+      expect(numbers(locked)).toEqual(range(20, 40))
+      expect(locked.truncated).toBe(true)
+      // A LIMIT of its own ends the result where it says, whatever the row limit.
+      const limited = rows(await session.execute('SELECT n FROM many ORDER BY n LIMIT 45', { rowLimit: 20, offset: 40 }))
+      expect(numbers(limited)).toEqual(range(40, 45))
+      expect(limited.truncated).toBe(false)
+    })
+
+    it('keeps the rows of a later page editable', async () => {
+      const page = rows(await session.execute('SELECT * FROM many', { rowLimit: 20, offset: 20 }))
+      expect(page.editing).toMatchObject({ table: { table: 'many' }, key: [0] })
+    })
+
+    it('offers pages only for a statement that just reads', async () => {
+      expect(rows(await session.execute('SELECT n FROM many', options)).pageable).toBe(true)
+      expect(rows(await session.execute('SHOW TABLES', options)).pageable).toBeUndefined()
+    })
+
+    it('counts the rows a query returns with no row limit', async () => {
+      await session.execute('SELECT n FROM many', { rowLimit: 5 })
+      expect(await session.countRows('SELECT n FROM many')).toBe(50)
+      expect(await session.countRows('SELECT n FROM many WHERE n < 7;')).toBe(7)
+      expect(await session.countRows('SELECT n FROM many LIMIT 12')).toBe(12)
+      expect(await session.countRows('SELECT n FROM many -- all of them')).toBe(50)
+    })
+
+    it('counts the rows of a query that cannot be counted inside another', async () => {
+      // Two columns of the same name.
+      expect(await session.countRows('SELECT a.n, b.n FROM many a JOIN many b ON b.n = a.n WHERE a.n < 30')).toBe(30)
+    })
+
+    it('refuses to count a statement that does more than read, and passes on a failing one', async () => {
+      await expect(session.countRows('DELETE FROM many')).rejects.toThrow(/just reads/)
+      await expect(session.countRows("SELECT n FROM many INTO OUTFILE '/tmp/many.txt'")).rejects.toThrow(/just reads/)
+      await expect(session.countRows('SELECT n FROM nothing_here')).rejects.toMatchObject({ code: 'ER_NO_SUCH_TABLE' })
+      expect(rows(await session.execute('SELECT COUNT(*) FROM many', options)).rows).toEqual([[50]])
+    })
+
+    it('stops a count when asked, and stays usable', async () => {
+      const started = Date.now()
+      const pending = session.countRows('SELECT SLEEP(15)')
+      setTimeout(() => void session.cancel(), 300)
+      await expect(pending).rejects.toMatchObject({ code: 'ER_QUERY_INTERRUPTED' })
+      expect(Date.now() - started).toBeLessThan(5_000)
+      expect(rows(await session.execute('SELECT 1 AS one', options)).rows).toEqual([[1]])
+    })
+  })
+
   it('reports affected rows for statements without a result set', async () => {
     const result = await session.execute("UPDATE things SET notes = 'x' WHERE id = 1", options)
     expect(result).toMatchObject({ kind: 'ok', affectedRows: 1 })
