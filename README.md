@@ -20,7 +20,8 @@ be added without touching the UI.
 - Saved connections, with passwords encrypted by the operating system's keychain
 - Encrypted connections, on by default. A connection can also verify who the server is, against the public
   certificate authorities or a certificate file of your own, as hosted databases need
-- A schema tree: databases, tables, views, columns and keys
+- A schema tree: databases, tables, views, columns and keys. Type in the box above it (Ctrl+P, ⌘P on a Mac)
+  to narrow it to the tables whose names hold what you typed, and open one with the arrow keys and Enter
 - A SQL editor with MySQL syntax, schema-aware autocomplete and multiple tabs
 - Run the statement under the cursor, the selection, or the whole tab; stop a running statement. The
   definition of a stored procedure, function, trigger or event runs as one statement, with or without a
