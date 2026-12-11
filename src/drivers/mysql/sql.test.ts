@@ -10,6 +10,7 @@ import {
   isEditStatement,
   isInsert,
   isQuery,
+  locksRows,
   lineCommentStart,
   literal,
   pagedQuery,
@@ -279,6 +280,23 @@ describe('the statement that opens a table', () => {
   it('drops a semicolon typed out of habit', () => {
     expect(tableQuery(items, { where: 'price > 5; ', orderBy: 'id;' })).toBe(
       'SELECT * FROM `shop`.`items`\nWHERE price > 5\nORDER BY id',
+    )
+  })
+
+  it('orders rows that sort alike by a unique key, so they come in one order every time', () => {
+    expect(tableQuery(items, { where: '', orderBy: '`price` DESC' }, ['id'])).toBe(
+      'SELECT * FROM `shop`.`items`\nORDER BY `price` DESC, `id`',
+    )
+    expect(tableQuery(items, { where: '', orderBy: 'price -- dear last' }, ['shop', 'line'])).toBe(
+      'SELECT * FROM `shop`.`items`\nORDER BY price -- dear last\n, `shop`, `line`',
+    )
+    // Not when the order names the key already, nor when there is no order.
+    expect(tableQuery(items, { where: '', orderBy: 'price, ID DESC' }, ['id'])).toBe(
+      'SELECT * FROM `shop`.`items`\nORDER BY price, ID DESC',
+    )
+    expect(tableQuery(items, { where: '', orderBy: '' }, ['id'])).toBe('SELECT * FROM `shop`.`items`')
+    expect(tableQuery(items, { where: '', orderBy: 'LENGTH(id)' }, ['id'])).toBe(
+      'SELECT * FROM `shop`.`items`\nORDER BY LENGTH(id), `id`',
     )
   })
 })
@@ -553,6 +571,38 @@ describe('telling a query from other statements', () => {
     expect(isQuery('selectively')).toBe(false)
     expect(isQuery('-- SELECT 1\nEXPLAIN SELECT 1')).toBe(false)
   })
+
+  it('reads what a /*! comment holds, as the server runs it', () => {
+    expect(isQuery('/*!80000 CALL p */()')).toBe(false)
+    expect(isQuery('SELECT /*!40001 SQL_NO_CACHE */ * FROM t')).toBe(true)
+    // An old server leaves the comment out and runs the CALL; a new one runs the SELECT. Either may.
+    expect(isQuery('(/*!99999 SELECT 1) UNION ( */ CALL p())')).toBe(false)
+  })
+
+  it('looks past a WITH clause to what it comes before', () => {
+    expect(isQuery('WITH c AS (SELECT 1) UPDATE t SET n = 1')).toBe(false)
+    expect(isQuery('WITH c AS (SELECT 1) DELETE FROM t')).toBe(false)
+    expect(isQuery('WITH RECURSIVE c (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5), d AS (SELECT 2) SELECT * FROM c, d')).toBe(true)
+    expect(isQuery('WITH c AS (SELECT 1) (SELECT * FROM c)')).toBe(true)
+  })
+
+  it('rejects a query that does more than read each time it runs', () => {
+    expect(isQuery('SELECT n INTO @n FROM t')).toBe(false)
+    expect(isQuery('SELECT @row := @row + 1, t.* FROM t')).toBe(false)
+    expect(isQuery("SELECT GET_LOCK('job', 0)")).toBe(false)
+    expect(isQuery('SELECT LAST_INSERT_ID(42)')).toBe(false)
+    expect(isQuery('SELECT LAST_INSERT_ID()')).toBe(true)
+    expect(isQuery("SELECT ':=' AS `into` FROM t")).toBe(true)
+  })
+})
+
+describe('telling a locking read', () => {
+  it('finds FOR UPDATE, FOR SHARE and LOCK IN SHARE MODE, wherever they are', () => {
+    expect(locksRows('SELECT * FROM t FOR UPDATE')).toBe(true)
+    expect(locksRows('SELECT * FROM t WHERE id IN (SELECT id FROM u FOR SHARE)')).toBe(true)
+    expect(locksRows('SELECT * FROM t LOCK IN SHARE MODE')).toBe(true)
+    expect(locksRows("SELECT 'for update' AS `lock` FROM t")).toBe(false)
+  })
 })
 
 describe('a LIMIT for a later page', () => {
@@ -571,6 +621,13 @@ describe('a LIMIT for a later page', () => {
       'WITH x AS (SELECT * FROM t LIMIT 5) SELECT * FROM x\nLIMIT 10, 11',
     )
     expect(pagedQuery('SELECT * FROM t WHERE id IN (SELECT id FROM u ORDER BY id LIMIT 3)', 10, 11)).not.toBeNull()
+  })
+
+  it('is left out when the whole query is in brackets, where the server would take it in place of one inside', () => {
+    expect(pagedQuery('(SELECT n FROM t ORDER BY n LIMIT 501)', 500, 501)).toBeNull()
+    expect(pagedQuery('((SELECT n FROM t))', 500, 501)).toBeNull()
+    expect(pagedQuery('WITH c AS (SELECT 1) (SELECT * FROM c LIMIT 1)', 10, 11)).toBeNull()
+    expect(pagedQuery('(WITH c AS (SELECT 1) SELECT * FROM c LIMIT 1)', 10, 11)).toBeNull()
   })
 
   it('is left out where the query has one of its own or must end another way', () => {

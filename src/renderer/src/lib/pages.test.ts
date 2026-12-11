@@ -58,3 +58,12 @@ describe('the last page', () => {
     expect(lastPage(3000, 1000, 0)).toBe(0)
   })
 })
+
+describe('the last page after the limit was raised', () => {
+  it('reads the page on screen again in full when it is also the last', () => {
+    // 500 of 2,000 rows shown, then the limit went to 5,000: the last page starts here, and holds them all.
+    expect(pageTargets({ offset: 0, shown: 500, truncated: true, limit: 5000, total: 2000 }).last).toBe(0)
+    // Not cut short, it is already the whole of the last page.
+    expect(pageTargets({ offset: 0, shown: 2000, truncated: false, limit: 5000, total: 2000 }).last).toBeNull()
+  })
+})

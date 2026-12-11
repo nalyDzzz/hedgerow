@@ -13,6 +13,7 @@ import type {
   ExecuteOptions,
   ResultColumn,
   ResultEditing,
+  RowCount,
   RowsResult,
   SaveResult,
   SchemaChange,
@@ -33,6 +34,7 @@ import {
   isEditStatement,
   isInsert,
   isQuery,
+  locksRows,
   pagedQuery,
   quoteIdentifier,
   quoteTable,
@@ -65,9 +67,10 @@ const ER_PARSE_ERROR = 1064
 /**
  * What the server says when a query cannot be counted inside another one: two
  * columns share a name, the server takes the query alone but not in brackets,
- * or it does not allow that kind of query there.
+ * it does not allow that kind of query there, or an option such as
+ * SQL_CALC_FOUND_ROWS may only stand in the outermost query.
  */
-const CANNOT_NEST = new Set([1060, ER_PARSE_ERROR, 1235])
+const CANNOT_NEST = new Set([1060, ER_PARSE_ERROR, 1234, 1235])
 /** Bit of the status the server sends with every answer: a transaction is open. */
 const STATUS_IN_TRANSACTION = 1
 /** Another bit of it: each statement is committed by itself, unless a transaction was started. */
@@ -525,7 +528,7 @@ class MysqlSession implements DriverSession {
       // The limit already ends the result one row past what is shown. Only a statement that
       // sets its own limit, or returns rows some other way, can run past that.
       const cap = Math.max(HARD_ROW_CAP, options.rowLimit + 1)
-      const outcome = offset > 0 ? await this.runPage(sql, cap, offset, options.rowLimit + 1) : await this.runStatement(sql, cap)
+      const outcome = offset > 0 ? await this.runPage(sql, offset, options.rowLimit + 1) : await this.runStatement(sql, cap)
       const durationMs = elapsed()
       this.running = false
       // What follows are our own questions, and a kill sent for the statement must not reach them.
@@ -540,6 +543,11 @@ class MysqlSession implements DriverSession {
 
       if (!outcome.truncated && outcome.rows.length === options.rowLimit + 1) {
         outcome.rows.pop()
+        outcome.truncated = true
+      }
+      // A later page holds as many rows as the limit allows, even of a statement whose own LIMIT is larger.
+      if (offset > 0 && outcome.rows.length > options.rowLimit) {
+        outcome.rows.length = options.rowLimit
         outcome.truncated = true
       }
       const { fields, passed: _passed, ...rows } = outcome
@@ -593,23 +601,32 @@ class MysqlSession implements DriverSession {
    * LIMIT can be put after the query, the server passes over the rows before the
    * page and sends only the page. Otherwise, or if the server will not take the
    * statement with one, every row up to the page is read here and let go.
+   * Either way no more than `count` rows are kept: a statement with a LIMIT of
+   * its own is not held to the session's limit on rows.
    */
-  private async runPage(sql: string, cap: number, offset: number, count: number): Promise<Outcome> {
+  private async runPage(sql: string, offset: number, count: number): Promise<Outcome> {
     const paged = pagedQuery(sql, offset, count)
     if (paged) {
       try {
-        return await this.runStatement(paged, cap)
+        return await this.runStatement(paged, count)
       } catch (error) {
         if ((error as MysqlError).errno !== ER_PARSE_ERROR) throw error
       }
     }
-    return this.runStatement(sql, cap, offset)
+    return this.runStatement(sql, count, offset)
   }
 
-  async countRows(sql: string): Promise<number> {
+  async countRows(sql: string): Promise<RowCount> {
     // Counting runs the statement again. One that writes its rows to a file would write the file again.
     if (!isQuery(sql) || writesFile(sql)) {
       throw new DriverError('Only the rows of a statement that just reads can be counted, since it has to run again.')
+    }
+    // Read to the end, every row it returns would stay locked until the transaction ends, not just those on screen.
+    if (locksRows(sql)) {
+      throw new DriverError(
+        'This statement locks the rows it reads, and counting them would lock every one of them until the ' +
+          'transaction ends. Count them with a statement that does not lock, such as the same query without FOR UPDATE.',
+      )
     }
     this.assertOpen()
     this.begin()
@@ -619,17 +636,24 @@ class MysqlSession implements DriverSession {
       if (this.cancelRequested) {
         throw Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_INTERRUPTED' })
       }
+      let counted: number | null = null
       try {
         // The server counts, and sends back one number instead of the rows.
         const rows = await queryRows(this.connection, `SELECT COUNT(*) FROM (\n${statementBody(sql)}\n) AS counted`)
-        return Number(rows[0]?.[0] ?? 0)
+        counted = Number(rows[0]?.[0] ?? 0)
       } catch (error) {
         if (!CANNOT_NEST.has((error as MysqlError).errno ?? 0)) throw error
       }
-      // Some queries cannot stand inside another, such as one that returns two columns of the
-      // same name. Their rows are read to the end and counted here, and none of them is kept.
-      const outcome = await this.runStatement(sql, 0, Number.MAX_SAFE_INTEGER)
-      return outcome.kind === 'rows' ? outcome.passed : 0
+      if (counted === null) {
+        // Some queries cannot stand inside another, such as one that returns two columns of the
+        // same name. Their rows are read to the end and counted here, and none of them is kept.
+        const outcome = await this.runStatement(sql, 0, Number.MAX_SAFE_INTEGER)
+        counted = outcome.kind === 'rows' ? outcome.passed : 0
+      }
+      this.running = false
+      await this.settle()
+      // With autocommit off, reading opens a transaction, and the tab has to show it.
+      return { rows: counted, transaction: await this.transactionOpen(true) }
     } catch (error) {
       const failure = error as MysqlError
       if (failure.fatal) this.closed = true
@@ -699,7 +723,12 @@ class MysqlSession implements DriverSession {
   }
 
   async tableQuery(table: TableRef, view?: TableView): Promise<string> {
-    return tableQuery(table, view)
+    if (!view?.orderBy.trim()) return tableQuery(table, view)
+    // Rows that sort alike come back in no set order, and it can differ from one run to the next: one page
+    // could show a row the page before it showed too, and miss another. A unique key after the order settles it.
+    const shape = await this.tableShape(table).catch(() => null)
+    const key = shape?.keys.find((each) => each.parts.every((part) => part.column !== null && !part.nullable))
+    return tableQuery(table, view, key?.parts.map((part) => part.column!) ?? [])
   }
 
   async changeView(view: TableView, change: ViewChange): Promise<TableView> {

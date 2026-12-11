@@ -7,6 +7,7 @@ import type {
   DriverId,
   EditRequest,
   ExecuteOptions,
+  RowCount,
   SaveResult,
   SchemaChange,
   SchemaPlan,
@@ -35,7 +36,7 @@ export interface HostMethods {
   describeDatabase(sessionId: string, database: string): TableInfo[]
   setDatabase(sessionId: string, database: string): void
   execute(sessionId: string, sql: string, options: ExecuteOptions): StatementResult
-  countRows(sessionId: string, sql: string): number
+  countRows(sessionId: string, sql: string): RowCount
   cancel(sessionId: string): void
   tableQuery(sessionId: string, table: TableRef, view?: TableView): string
   changeView(sessionId: string, view: TableView, change: ViewChange): TableView

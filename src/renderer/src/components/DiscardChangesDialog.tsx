@@ -23,7 +23,10 @@ export function DiscardChangesDialog() {
           {changes > 0 &&
             (prompt?.reason === 'close'
               ? 'Closing this tab throws away the changes you made in its results and have not saved. '
-              : 'Running a statement replaces these results, and the changes you have not saved go with them. ')}
+              : prompt?.reason === 'page'
+                ? 'Another page replaces the rows of this result, and the changes you made to them and have not ' +
+                  'saved go with them. Changes to the tab’s other results stay. '
+                : 'Running a statement replaces these results, and the changes you have not saved go with them. ')}
           {transaction
             ? `This tab ${changes > 0 ? 'also ' : ''}has a transaction open. Closing the tab ends it, and the database ` +
               'takes back everything it changed and has not committed.'

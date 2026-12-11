@@ -161,6 +161,19 @@ describe.skipIf(!port)('mysql driver', () => {
       expect(limited.truncated).toBe(false)
     })
 
+    it('holds a later page to the row limit, even where the statement’s own LIMIT is larger', async () => {
+      const page = rows(await session.execute('SELECT n FROM many ORDER BY n LIMIT 45', { rowLimit: 10, offset: 20 }))
+      expect(numbers(page)).toEqual(range(20, 30))
+      expect(page.truncated).toBe(true)
+    })
+
+    it('keeps a LIMIT inside brackets around the whole query', async () => {
+      const page = rows(await session.execute('(SELECT n FROM many ORDER BY n LIMIT 25)', { rowLimit: 20, offset: 20 }))
+      expect(numbers(page)).toEqual(range(20, 25))
+      expect(page.truncated).toBe(false)
+      expect((await session.countRows('(SELECT n FROM many ORDER BY n LIMIT 25)')).rows).toBe(25)
+    })
+
     it('keeps the rows of a later page editable', async () => {
       const page = rows(await session.execute('SELECT * FROM many', { rowLimit: 20, offset: 20 }))
       expect(page.editing).toMatchObject({ table: { table: 'many' }, key: [0] })
@@ -173,20 +186,36 @@ describe.skipIf(!port)('mysql driver', () => {
 
     it('counts the rows a query returns with no row limit', async () => {
       await session.execute('SELECT n FROM many', { rowLimit: 5 })
-      expect(await session.countRows('SELECT n FROM many')).toBe(50)
-      expect(await session.countRows('SELECT n FROM many WHERE n < 7;')).toBe(7)
-      expect(await session.countRows('SELECT n FROM many LIMIT 12')).toBe(12)
-      expect(await session.countRows('SELECT n FROM many -- all of them')).toBe(50)
+      expect(await session.countRows('SELECT n FROM many')).toEqual({ rows: 50, transaction: false })
+      expect((await session.countRows('SELECT n FROM many WHERE n < 7;')).rows).toBe(7)
+      expect((await session.countRows('SELECT n FROM many LIMIT 12')).rows).toBe(12)
+      expect((await session.countRows('SELECT n FROM many -- all of them')).rows).toBe(50)
     })
 
     it('counts the rows of a query that cannot be counted inside another', async () => {
       // Two columns of the same name.
-      expect(await session.countRows('SELECT a.n, b.n FROM many a JOIN many b ON b.n = a.n WHERE a.n < 30')).toBe(30)
+      expect((await session.countRows('SELECT a.n, b.n FROM many a JOIN many b ON b.n = a.n WHERE a.n < 30')).rows).toBe(30)
+      // Options that may only stand in the outermost query.
+      expect((await session.countRows('SELECT SQL_CALC_FOUND_ROWS n FROM many')).rows).toBe(50)
+      expect((await session.countRows('SELECT HIGH_PRIORITY SQL_BUFFER_RESULT n FROM many')).rows).toBe(50)
+    })
+
+    it('says when counting opened a transaction', async () => {
+      await session.execute('SET autocommit = 0', options)
+      try {
+        expect(await session.countRows('SELECT n FROM many')).toEqual({ rows: 50, transaction: true })
+      } finally {
+        await session.execute('ROLLBACK', options)
+        await session.execute('SET autocommit = 1', options)
+      }
     })
 
     it('refuses to count a statement that does more than read, and passes on a failing one', async () => {
       await expect(session.countRows('DELETE FROM many')).rejects.toThrow(/just reads/)
       await expect(session.countRows("SELECT n FROM many INTO OUTFILE '/tmp/many.txt'")).rejects.toThrow(/just reads/)
+      await expect(session.countRows('WITH c AS (SELECT 1) UPDATE many SET n = n WHERE n < 0')).rejects.toThrow(/just reads/)
+      await expect(session.countRows('/*!80000 CALL nothing_here */()')).rejects.toThrow(/just reads/)
+      await expect(session.countRows('SELECT n FROM many ORDER BY n FOR UPDATE')).rejects.toThrow(/locks the rows/)
       await expect(session.countRows('SELECT n FROM nothing_here')).rejects.toMatchObject({ code: 'ER_NO_SUCH_TABLE' })
       expect(rows(await session.execute('SELECT COUNT(*) FROM many', options)).rows).toEqual([[50]])
     })
@@ -1271,6 +1300,13 @@ describe.skipIf(!port)('mysql driver', () => {
         expect(down).toEqual({ where: 'qty IS NOT NULL', orderBy: '`qty` DESC' })
         expect((await open(down)).rows.map((row) => row[3])).toEqual([12, 5, 5, 0])
         expect(await sorted(null, down)).toEqual({ where: 'qty IS NOT NULL', orderBy: '' })
+      })
+
+      it('orders rows that sort alike by the primary key, so a page cannot show one twice', async () => {
+        expect(await session.tableQuery(stock, { where: '', orderBy: '`qty` DESC' })).toBe(
+          `SELECT * FROM \`${DB}\`.\`stock\`\nORDER BY \`qty\` DESC, \`id\``,
+        )
+        expect((await open({ where: '', orderBy: '`bin`' })).rows.map((row) => row[0])).toEqual([3, 1, 2, 4, 5])
       })
 
       it('keeps a comment in the filter from swallowing the order', async () => {
