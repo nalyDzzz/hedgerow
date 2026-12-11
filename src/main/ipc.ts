@@ -94,6 +94,7 @@ export function registerIpc({ store, host, updater, window }: Context): void {
       describeDatabase: (sessionId, database) => host.call('describeDatabase', sessionId, database),
       setDatabase: (sessionId, database) => host.call('setDatabase', sessionId, database),
       execute: (sessionId, sql, options) => host.call('execute', sessionId, sql, options),
+      countRows: (sessionId, sql) => host.call('countRows', sessionId, sql),
       cancel: (sessionId) => host.call('cancel', sessionId),
       tableQuery: (sessionId, table, view) => host.call('tableQuery', sessionId, table, view),
       changeView: (sessionId, view, change) => host.call('changeView', sessionId, view, change),

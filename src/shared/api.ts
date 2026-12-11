@@ -125,6 +125,8 @@ export interface AppApi {
     describeDatabase(sessionId: string, database: string): Promise<TableInfo[]>
     setDatabase(sessionId: string, database: string): Promise<void>
     execute(sessionId: string, sql: string, options: ExecuteOptions): Promise<StatementResult>
+    /** How many rows a statement whose result is `pageable` returns with no row limit. Runs it again; `cancel` stops it. */
+    countRows(sessionId: string, sql: string): Promise<number>
     cancel(sessionId: string): Promise<void>
     /** The statement that shows a table's rows, or the rows a view keeps, written by the driver. */
     tableQuery(sessionId: string, table: TableRef, view?: TableView): Promise<string>
@@ -188,6 +190,7 @@ export const API_CHANNELS = [
   'sessions:describeDatabase',
   'sessions:setDatabase',
   'sessions:execute',
+  'sessions:countRows',
   'sessions:cancel',
   'sessions:tableQuery',
   'sessions:changeView',

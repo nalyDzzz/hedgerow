@@ -12,6 +12,7 @@ import {
   isQuery,
   lineCommentStart,
   literal,
+  pagedQuery,
   quoteIdentifier,
   quoteString,
   tableQuery,
@@ -551,5 +552,44 @@ describe('telling a query from other statements', () => {
     expect(isQuery('SHOW TABLES')).toBe(false)
     expect(isQuery('selectively')).toBe(false)
     expect(isQuery('-- SELECT 1\nEXPLAIN SELECT 1')).toBe(false)
+  })
+})
+
+describe('a LIMIT for a later page', () => {
+  it('goes after a query that has none, on a line of its own', () => {
+    expect(pagedQuery('SELECT * FROM t', 1000, 1001)).toBe('SELECT * FROM t\nLIMIT 1000, 1001')
+    expect(pagedQuery('SELECT * FROM t ORDER BY id;  \n', 500, 501)).toBe('SELECT * FROM t ORDER BY id\nLIMIT 500, 501')
+    expect(pagedQuery('SELECT * FROM t -- newest first', 10, 11)).toBe('SELECT * FROM t -- newest first\nLIMIT 10, 11')
+    expect(pagedQuery('(SELECT a FROM t) UNION (SELECT a FROM u)', 10, 11)).toBe(
+      '(SELECT a FROM t) UNION (SELECT a FROM u)\nLIMIT 10, 11',
+    )
+    expect(pagedQuery('TABLE t', 10, 11)).toBe('TABLE t\nLIMIT 10, 11')
+  })
+
+  it('is not put where a LIMIT in brackets belongs to something else', () => {
+    expect(pagedQuery('WITH x AS (SELECT * FROM t LIMIT 5) SELECT * FROM x', 10, 11)).toBe(
+      'WITH x AS (SELECT * FROM t LIMIT 5) SELECT * FROM x\nLIMIT 10, 11',
+    )
+    expect(pagedQuery('SELECT * FROM t WHERE id IN (SELECT id FROM u ORDER BY id LIMIT 3)', 10, 11)).not.toBeNull()
+  })
+
+  it('is left out where the query has one of its own or must end another way', () => {
+    expect(pagedQuery('SELECT * FROM t LIMIT 5000', 1000, 1001)).toBeNull()
+    expect(pagedQuery('SELECT * FROM t /*!80000 LIMIT 5000 */', 1000, 1001)).toBeNull()
+    expect(pagedQuery('SELECT * FROM t FOR UPDATE', 1000, 1001)).toBeNull()
+    expect(pagedQuery('SELECT * FROM t LOCK IN SHARE MODE', 1000, 1001)).toBeNull()
+    expect(pagedQuery("SELECT * FROM t INTO OUTFILE '/tmp/t.csv'", 1000, 1001)).toBeNull()
+    expect(pagedQuery('SELECT 1; SELECT 2', 10, 11)).toBeNull()
+    expect(pagedQuery('SELECT * FROM t /* never closed', 10, 11)).toBeNull()
+    expect(pagedQuery('CALL report()', 10, 11)).toBeNull()
+  })
+
+  it('is not stopped by a word that is only in a string or a quoted name', () => {
+    expect(pagedQuery("SELECT 'limit' AS `for` FROM t", 10, 11)).toBe("SELECT 'limit' AS `for` FROM t\nLIMIT 10, 11")
+  })
+
+  it('is left out when a backslash decides whether a word is in a string', () => {
+    // Read with backslash escapes, the string runs on and hides the LIMIT; read without, it does not.
+    expect(pagedQuery("SELECT 'a\\' LIMIT 5 -- '", 10, 11)).toBeNull()
   })
 })

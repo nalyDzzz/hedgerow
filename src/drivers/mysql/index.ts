@@ -33,8 +33,10 @@ import {
   isEditStatement,
   isInsert,
   isQuery,
+  pagedQuery,
   quoteIdentifier,
   quoteTable,
+  statementBody,
   tableQuery,
   writesFile,
   type SqlMode,
@@ -59,6 +61,13 @@ const FLAG_SET = 2048
 /** Set on a column that belongs to an index, as long as the row comes straight from the table. */
 const FLAG_PART_OF_KEY = 16384
 const ER_QUERY_INTERRUPTED = 1317
+const ER_PARSE_ERROR = 1064
+/**
+ * What the server says when a query cannot be counted inside another one: two
+ * columns share a name, the server takes the query alone but not in brackets,
+ * or it does not allow that kind of query there.
+ */
+const CANNOT_NEST = new Set([1060, ER_PARSE_ERROR, 1235])
 /** Bit of the status the server sends with every answer: a transaction is open. */
 const STATUS_IN_TRANSACTION = 1
 /** Another bit of it: each statement is committed by itself, unless a transaction was started. */
@@ -392,7 +401,15 @@ function nameList(names: string[]): string {
 }
 
 type Outcome =
-  | { kind: 'rows'; columns: ResultColumn[]; fields: FieldLike[]; rows: CellValue[][]; truncated: boolean }
+  | {
+      kind: 'rows'
+      columns: ResultColumn[]
+      fields: FieldLike[]
+      rows: CellValue[][]
+      truncated: boolean
+      /** How many rows were read and let go before the first one kept. */
+      passed: number
+    }
   | { kind: 'ok'; affectedRows: number; insertId?: string; info?: string }
 
 class MysqlSession implements DriverSession {
@@ -497,15 +514,18 @@ class MysqlSession implements DriverSession {
       this.assertOpen()
       this.begin()
       await this.settle()
+      const offset = Math.max(0, Math.floor(options.offset ?? 0))
       // One extra row tells us whether the result was cut short. A statement that writes its
-      // rows to a file has no result to cut, and the limit would cut the file instead.
-      await this.setSelectLimit(writesFile(sql) ? null : options.rowLimit + 1)
+      // rows to a file has no result to cut, and the limit would cut the file instead. A later
+      // page needs the rows before it too, so the limit reaches past them.
+      await this.setSelectLimit(writesFile(sql) ? null : offset + options.rowLimit + 1)
       if (this.cancelRequested) {
         throw Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_INTERRUPTED' })
       }
       // The limit already ends the result one row past what is shown. Only a statement that
       // sets its own limit, or returns rows some other way, can run past that.
-      const outcome = await this.runStatement(sql, Math.max(HARD_ROW_CAP, options.rowLimit + 1))
+      const cap = Math.max(HARD_ROW_CAP, options.rowLimit + 1)
+      const outcome = offset > 0 ? await this.runPage(sql, cap, offset, options.rowLimit + 1) : await this.runStatement(sql, cap)
       const durationMs = elapsed()
       this.running = false
       // What follows are our own questions, and a kill sent for the statement must not reach them.
@@ -522,13 +542,16 @@ class MysqlSession implements DriverSession {
         outcome.rows.pop()
         outcome.truncated = true
       }
-      const { fields, ...rows } = outcome
+      const { fields, passed: _passed, ...rows } = outcome
       // Looked up after the clock stops: it is our question, not part of the statement.
       // The statement itself succeeded, so nothing that goes wrong here may turn it into a failure.
       const editing = await this.describeEditing(sql, fields, rows.columns, rows.rows).catch(() => ({
         readOnly: 'It could not be worked out whether these rows can be edited.',
       }))
-      return { ...rows, ...editing, durationMs, ...session }
+      // Only a statement that just reads may be run again for another page. A procedure that
+      // returns rows may also change some, and the next page would change them again.
+      const paging = { ...(offset > 0 ? { offset } : {}), ...(isQuery(sql) ? { pageable: true } : {}) }
+      return { ...rows, ...paging, ...editing, durationMs, ...session }
     } catch (error) {
       this.running = false
       const failure = error as MysqlError
@@ -563,6 +586,59 @@ class MysqlSession implements DriverSession {
     this.kills.add(pending)
     void pending.then(() => this.kills.delete(pending))
     await kill
+  }
+
+  /**
+   * Reads `count` rows of a statement's result from row `offset` on. Where a
+   * LIMIT can be put after the query, the server passes over the rows before the
+   * page and sends only the page. Otherwise, or if the server will not take the
+   * statement with one, every row up to the page is read here and let go.
+   */
+  private async runPage(sql: string, cap: number, offset: number, count: number): Promise<Outcome> {
+    const paged = pagedQuery(sql, offset, count)
+    if (paged) {
+      try {
+        return await this.runStatement(paged, cap)
+      } catch (error) {
+        if ((error as MysqlError).errno !== ER_PARSE_ERROR) throw error
+      }
+    }
+    return this.runStatement(sql, cap, offset)
+  }
+
+  async countRows(sql: string): Promise<number> {
+    // Counting runs the statement again. One that writes its rows to a file would write the file again.
+    if (!isQuery(sql) || writesFile(sql)) {
+      throw new DriverError('Only the rows of a statement that just reads can be counted, since it has to run again.')
+    }
+    this.assertOpen()
+    this.begin()
+    try {
+      await this.settle()
+      await this.setSelectLimit(null)
+      if (this.cancelRequested) {
+        throw Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_INTERRUPTED' })
+      }
+      try {
+        // The server counts, and sends back one number instead of the rows.
+        const rows = await queryRows(this.connection, `SELECT COUNT(*) FROM (\n${statementBody(sql)}\n) AS counted`)
+        return Number(rows[0]?.[0] ?? 0)
+      } catch (error) {
+        if (!CANNOT_NEST.has((error as MysqlError).errno ?? 0)) throw error
+      }
+      // Some queries cannot stand inside another, such as one that returns two columns of the
+      // same name. Their rows are read to the end and counted here, and none of them is kept.
+      const outcome = await this.runStatement(sql, 0, Number.MAX_SAFE_INTEGER)
+      return outcome.kind === 'rows' ? outcome.passed : 0
+    } catch (error) {
+      const failure = error as MysqlError
+      if (failure.fatal) this.closed = true
+      throw new DriverError(failure.sqlMessage || failure.message || 'The rows could not be counted.', failure.code)
+    } finally {
+      this.running = false
+      // A stop may still be on its way, and must not land on what runs next.
+      if (!this.closed) await this.settle().catch(() => {})
+    }
   }
 
   /** Interrupts statement number `target` of this session, if it is still the one running. */
@@ -1077,16 +1153,17 @@ class MysqlSession implements DriverSession {
 
   /**
    * Streams one statement. Only the first result set is kept; a stored
-   * procedure that returns several still runs to completion. Past `cap` rows
-   * the statement is interrupted.
+   * procedure that returns several still runs to completion. Its first `skip`
+   * rows are read and let go, and past `cap` rows kept the statement is interrupted.
    */
-  private runStatement(sql: string, cap: number): Promise<Outcome> {
+  private runStatement(sql: string, cap: number, skip = 0): Promise<Outcome> {
     return new Promise((resolve, reject) => {
       let columns: ResultColumn[] | null = null
       let captured: FieldLike[] = []
       let capturedSet = -1
       let setIndex = 0
       const rows: CellValue[][] = []
+      let passed = 0
       let ok: { affectedRows: number; insertId?: string; info?: string } | null = null
       let truncated = false
       let interruptedAtCap = false
@@ -1095,7 +1172,7 @@ class MysqlSession implements DriverSession {
       const finish = () => {
         if (settled) return
         settled = true
-        if (columns) resolve({ kind: 'rows', columns, fields: captured, rows, truncated })
+        if (columns) resolve({ kind: 'rows', columns, fields: captured, rows, truncated, passed })
         else resolve({ kind: 'ok', ...(ok ?? { affectedRows: 0 }) })
       }
 
@@ -1113,6 +1190,10 @@ class MysqlSession implements DriverSession {
         if (typeof index === 'number') setIndex = index
         if (Array.isArray(row)) {
           if (setIndex !== capturedSet) return
+          if (passed < skip) {
+            passed += 1
+            return
+          }
           if (rows.length >= cap) {
             truncated = true
             if (!interruptedAtCap) {
