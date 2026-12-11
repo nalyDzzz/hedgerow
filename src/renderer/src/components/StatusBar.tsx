@@ -40,7 +40,10 @@ export function StatusBar() {
         <span className="mr-2">Run all</span>
         <Key>{MOD}</Key>
         <Key>T</Key>
-        <span>New query</span>
+        <span className="mr-2">New query</span>
+        <Key>{MOD}</Key>
+        <Key>P</Key>
+        <span>Find a table</span>
       </span>
       {version && (
         <button

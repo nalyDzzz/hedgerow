@@ -14,6 +14,7 @@ import type {
   TableView,
   ViewChange,
 } from '@shared/driver'
+import { SYSTEM_DATABASES } from './lib/find-in-tree'
 import { plainNumber } from './lib/format'
 import type { LocalOrder } from './lib/order'
 import { changesSchema } from './lib/sql'
@@ -327,7 +328,7 @@ interface State {
   cancelSchemaChange(): Promise<void>
 }
 
-export const SYSTEM_DATABASES = new Set(['information_schema', 'mysql', 'performance_schema', 'sys'])
+export { SYSTEM_DATABASES }
 
 export const ROW_LIMITS = [500, 1000, 5000, 25_000, 100_000]
 
