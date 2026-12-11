@@ -14,7 +14,7 @@ import type {
   TableView,
   ViewChange,
 } from '@shared/driver'
-import { SYSTEM_DATABASES } from './lib/find-in-tree'
+import { SYSTEM_DATABASES, nodeKey } from './lib/find-in-tree'
 import { plainNumber } from './lib/format'
 import type { LocalOrder } from './lib/order'
 import { changesSchema } from './lib/sql'
@@ -310,6 +310,8 @@ let newRowCounter = 0
 let afterDiscard: (() => void) | null = null
 /** The session a change to a table is running on, while one is. */
 let schemaSession: string | null = null
+/** The session each database's tables are being read on, by connection and database. */
+const schemaReads = new Map<string, string>()
 /** Shows a statement the app wrote in a tab's editor. Set by the editor, which the store knows nothing else about. */
 let showInEditor: (tabId: string, sql: string) => void = () => {}
 
@@ -719,7 +721,7 @@ export const useStore = create<State>()((set, get) => {
           backslashEscapes: info.backslashEscapes,
           databases,
         })
-        get().toggleNode(`c:${id}`, true)
+        get().toggleNode(nodeKey.connection(id), true)
       } catch (error) {
         patchLive(id, { status: 'failed', error: message(error) })
       }
@@ -777,20 +779,28 @@ export const useStore = create<State>()((set, get) => {
     async loadSchema(connectionId, database, force = false) {
       const live = get().live[connectionId]
       if (!live?.sessionId) return
+      const { sessionId } = live
       const current = live.schemas[database]
-      if (current && (current.status === 'loading' || (current.status === 'ready' && !force))) return
+      const read = JSON.stringify([connectionId, database])
+      // A read still going on another session, one the tree has since replaced, is not waited for: it will not count.
+      const pending = current?.status === 'loading' && schemaReads.get(read) === sessionId
+      if (pending || (current?.status === 'ready' && !force)) return
 
       const setSchema = (schema: SchemaState) => {
         const latest = get().live[connectionId]
-        if (latest) patchLive(connectionId, { schemas: { ...latest.schemas, [database]: schema } })
+        // Disconnected, or reconnected on another session, since the read began: what it found is not this tree's to show.
+        if (latest?.sessionId === sessionId) patchLive(connectionId, { schemas: { ...latest.schemas, [database]: schema } })
       }
 
+      schemaReads.set(read, sessionId)
       setSchema({ status: 'loading', tables: current?.tables ?? [] })
       try {
-        const tables = await api.sessions.describeDatabase(live.sessionId, database)
+        const tables = await api.sessions.describeDatabase(sessionId, database)
         setSchema({ status: 'ready', tables })
       } catch (error) {
         setSchema({ status: 'failed', tables: [], error: message(error) })
+      } finally {
+        if (schemaReads.get(read) === sessionId) schemaReads.delete(read)
       }
     },
 

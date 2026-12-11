@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ChevronRight,
   Database,
@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/menu'
 import {
   matchAt,
+  nodeKey,
   searchTree,
   treeOrder,
   type FoundConnection,
@@ -46,7 +47,12 @@ import { SYSTEM_DATABASES, useStore, type LiveConnection } from '@/store'
 /** Up to this many databases that have not been read are read as soon as a search needs them. More wait to be asked for. */
 const READ_FOR_SEARCH = 20
 
-const tableKey = (found: FoundTable) => `t:${found.connectionId}:${found.database}:${found.table}`
+const tableKey = (found: FoundTable) => nodeKey.table(found.connectionId, found.database, found.table)
+
+/** The element id of a row in the tree, so that the search box can point at the row it is on. */
+const rowId = (key: string) => `tree-row-${encodeURIComponent(key)}`
+
+const NOTHING_OPENED: ReadonlySet<string> = new Set()
 
 /** A name with the part that was searched for picked out. */
 function Highlight({ name, find }: { name: string; find: string }) {
@@ -77,7 +83,7 @@ interface TreeRowProps {
   current?: boolean
   /** The row last clicked in the tree. */
   selected?: boolean
-  /** The row's key in the tree, so that it can be found to be scrolled to. */
+  /** The row's key in the tree. It gives the row an id, so the search box can point at it and scroll it into view. */
   node?: string
   /** Opens or closes the row's children. The chevron always does this. */
   onToggle?(): void
@@ -110,7 +116,7 @@ function TreeRow({
       role="treeitem"
       aria-expanded={expanded}
       aria-selected={selected || current}
-      data-node={node}
+      id={node ? rowId(node) : undefined}
       title={title}
       onClick={() => {
         onClick?.()
@@ -177,7 +183,7 @@ function TableNode({
   /** What the tree is being searched for. Empty when it is not. */
   find: string
 }) {
-  const key = `t:${connectionId}:${database}:${table.name}`
+  const key = nodeKey.table(connectionId, database, table.name)
   const expanded = useStore((state) => Boolean(state.expanded[key]))
   const selected = useStore((state) => state.selectedNode === key)
   const { toggleNode, selectNode, newTab, setSchemaDialog } = useStore.getState()
@@ -189,8 +195,8 @@ function TableNode({
   const open = () => {
     // Found by a search, it is where the tree shows it once the search is cleared.
     if (find) {
-      toggleNode(`c:${connectionId}`, true)
-      toggleNode(`d:${connectionId}:${database}`, true)
+      toggleNode(nodeKey.connection(connectionId), true)
+      toggleNode(nodeKey.database(connectionId, database), true)
     }
     newTab(connectionId, { database, title: table.name, table: ref, run: true })
   }
@@ -274,6 +280,8 @@ function DatabaseNode({
   live,
   find,
   found,
+  openedInFind,
+  onToggleInFind,
 }: {
   connectionId: string
   database: string
@@ -281,16 +289,21 @@ function DatabaseNode({
   find: string
   /** What a search found in this database. Absent when the tree is not being searched. */
   found?: FoundDatabase
+  /** The databases opened during this search, by key. */
+  openedInFind: ReadonlySet<string>
+  onToggleInFind(key: string): void
 }) {
-  const key = `d:${connectionId}:${database}`
+  const key = nodeKey.database(connectionId, database)
   const stored = useStore((state) => Boolean(state.expanded[key]))
   const selected = useStore((state) => state.selectedNode === key)
   const { toggleNode, selectNode, loadSchema, newTab, setSchemaDialog } = useStore.getState()
   const schema = live.schemas[database]
-  // Tables a search found are shown open, and only they. A database found by its own name is as it was.
+  // Tables a search found are shown open, and only they. A database found by its own name alone starts
+  // closed, whatever it was before the search, and opening it shows all its tables until the search ends.
   const narrowed = found !== undefined && found.tables.length > 0
-  const expanded = narrowed || stored
-  const tables = narrowed ? (schema?.tables ?? []).filter((table) => found.tables.includes(table.name)) : schema?.tables
+  const expanded = narrowed || (found ? openedInFind.has(key) : stored)
+  const shown = useMemo(() => (narrowed ? new Set(found.tables) : null), [narrowed, found])
+  const tables = shown ? (schema?.tables ?? []).filter((table) => shown.has(table.name)) : schema?.tables
 
   return (
     <>
@@ -313,7 +326,8 @@ function DatabaseNode({
                 narrowed
                   ? undefined
                   : () => {
-                      toggleNode(key)
+                      if (found) onToggleInFind(key)
+                      else toggleNode(key)
                       if (!expanded) void loadSchema(connectionId, database)
                     }
               }
@@ -362,20 +376,26 @@ function ConnectionNode({
   onDelete,
   find,
   found,
+  openedInFind,
+  onToggleInFind,
 }: {
   connection: SavedConnection
   onDelete(): void
   find: string
   /** What a search found on this connection. Absent when the tree is not being searched. */
   found?: FoundConnection
+  openedInFind: ReadonlySet<string>
+  onToggleInFind(key: string): void
 }) {
-  const key = `c:${connection.id}`
+  const key = nodeKey.connection(connection.id)
   const live = useStore((state) => state.live[connection.id]) as LiveConnection | undefined
   const expanded = useStore((state) => Boolean(state.expanded[key]))
   const focused = useStore((state) => state.focusedConnectionId === connection.id)
   const { connect, disconnect, refreshConnection, toggleNode, selectNode, focusConnection, newTab, setDialog } =
     useStore.getState()
   const disconnected = !live || live.status === 'failed'
+  // While a search shows what it found here, the connection stays open: its chevron has nothing to close.
+  const held = found !== undefined && live?.status === 'connected'
 
   const databases = found ? [...found.databases.keys()] : treeOrder(live?.databases ?? [])
   // Not read yet, and not being read: a search has not looked at their tables.
@@ -388,7 +408,7 @@ function ConnectionNode({
           <div>
             <TreeRow
               depth={0}
-              expanded={(expanded || found !== undefined) && live?.status === 'connected'}
+              expanded={(expanded || held) && live?.status === 'connected'}
               current={focused}
               icon={
                 live?.status === 'connecting' ? (
@@ -422,10 +442,14 @@ function ConnectionNode({
                   <Plus />
                 </Button>
               }
-              onToggle={() => {
-                if (disconnected) void connect(connection.id)
-                else toggleNode(key)
-              }}
+              onToggle={
+                held
+                  ? undefined
+                  : () => {
+                      if (disconnected) void connect(connection.id)
+                      else toggleNode(key)
+                    }
+              }
               onClick={() => {
                 focusConnection(connection.id)
                 selectNode(key)
@@ -469,7 +493,7 @@ function ConnectionNode({
           </button>
         </Note>
       )}
-      {(expanded || found !== undefined) &&
+      {(expanded || held) &&
         live?.status === 'connected' &&
         databases.map((database) => (
           <DatabaseNode
@@ -479,6 +503,8 @@ function ConnectionNode({
             live={live}
             find={find}
             found={found?.databases.get(database)}
+            openedInFind={openedInFind}
+            onToggleInFind={onToggleInFind}
           />
         ))}
       {found && found.reading.length > 0 && (
@@ -515,10 +541,16 @@ export function Sidebar() {
   // Typing stays quick in a large tree: the rows catch up a moment later.
   const find = useDeferredValue(findText).trim()
   const findBox = useRef<HTMLInputElement>(null)
-  const search = useMemo(
-    () => searchTree(connections.map((connection) => ({ id: connection.id, live: live[connection.id] })), find),
-    [connections, live, find],
-  )
+  const treeId = useId()
+  const [openedInFind, setOpenedInFind] = useState(NOTHING_OPENED)
+  const searchFor = (text: string) =>
+    searchTree(connections.map((connection) => ({ id: connection.id, live: live[connection.id] })), text)
+  const search = useMemo(() => searchFor(find), [connections, live, find])
+  /** What is typed, searched for now: the tree may not have caught up with it yet, and keys go by what is typed. */
+  const latestSearch = () => {
+    const typed = findText.trim()
+    return typed === find ? search : searchFor(typed)
+  }
   /**
    * The table the arrow keys are on: the one selected in the tree, when it is among
    * those found, and otherwise the first. It is the tree's selection and nothing
@@ -532,7 +564,7 @@ export function Sidebar() {
   useEffect(() => {
     if (!find || !currentKey) return
     if (useStore.getState().selectedNode !== currentKey) selectNode(currentKey)
-    document.querySelector(`[data-node="${CSS.escape(currentKey)}"]`)?.scrollIntoView({ block: 'nearest' })
+    document.getElementById(rowId(currentKey))?.scrollIntoView({ block: 'nearest' })
   }, [find, currentKey, selectNode])
 
   // A search reads the tables of the databases it needs, when there are not too many of them.
@@ -557,27 +589,68 @@ export function Sidebar() {
       findBox.current?.focus()
       findBox.current?.select()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    // Caught on the way down, before anything focused can keep it, such as a cell being edited in the grid.
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
 
-  const openCurrent = () => {
-    // Typed a moment ago, the text may not have reached the tree yet. Enter goes by what is typed.
-    const typed = findText.trim()
-    const latest =
-      typed === find
-        ? search
-        : searchTree(connections.map((connection) => ({ id: connection.id, live: live[connection.id] })), typed)
+  const clearFind = () => {
+    setFindText('')
+    setOpenedInFind(NOTHING_OPENED)
+  }
+  const toggleInFind = (key: string) =>
+    setOpenedInFind((opened) => {
+      const next = new Set(opened)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+
+  /** Moves to the next table found, or the one before, from the table selected or else the first. */
+  const step = (by: 1 | -1) => {
+    const { tables } = latestSearch()
+    if (tables.length === 0) return
     const selected = useStore.getState().selectedNode
-    const target = latest.tables.find((table) => tableKey(table) === selected) ?? latest.tables[0]
+    const at = Math.max(0, tables.findIndex((table) => tableKey(table) === selected))
+    selectNode(tableKey(tables[(at + by + tables.length) % tables.length]))
+  }
+  const openCurrent = () => {
+    const { tables } = latestSearch()
+    const selected = useStore.getState().selectedNode
+    const target = tables.find((table) => tableKey(table) === selected) ?? tables[0]
     if (!target) return
     const { connectionId, database, table } = target
     const { toggleNode, newTab } = useStore.getState()
-    toggleNode(`c:${connectionId}`, true)
-    toggleNode(`d:${connectionId}:${database}`, true)
+    toggleNode(nodeKey.connection(connectionId), true)
+    toggleNode(nodeKey.database(connectionId, database), true)
     newTab(connectionId, { database, title: table, table: { database, table }, run: true })
   }
   const searched = connections.some((connection) => live[connection.id]?.status === 'connected')
+
+  // Built again only when the search or the connections change, not for each key typed before the search catches up.
+  const tree = useMemo(
+    () =>
+      connections.map((connection) => {
+        const found = find ? search.connections.get(connection.id) : undefined
+        const status = live[connection.id]?.status
+        // A search shows the connections it found something in, or could not search all of. One that is
+        // connecting or failed stays, with its error and Try again, and when none is open all of them
+        // stay, so that one can be opened to be searched.
+        if (find && !found && status === 'connected') return null
+        if (find && !found && status === undefined && searched) return null
+        return (
+          <ConnectionNode
+            key={connection.id}
+            connection={connection}
+            onDelete={() => setDeleting(connection)}
+            find={find}
+            found={found}
+            openedInFind={openedInFind}
+            onToggleInFind={toggleInFind}
+          />
+        )
+      }),
+    [connections, live, find, search, searched, openedInFind],
+  )
   const foundIn = [...search.connections.values()]
   const summary =
     search.tables.length > 0
@@ -621,23 +694,27 @@ export function Sidebar() {
               value={findText}
               spellCheck={false}
               aria-label="Find a table"
+              aria-controls={treeId}
+              // Focus stays here while the arrow keys move through the tables found, so this says which one they are on.
+              aria-activedescendant={find && currentKey ? rowId(currentKey) : undefined}
               placeholder={`Find a table (${shortcut(MOD, 'P')})`}
               className="selectable h-full min-w-0 flex-1 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-faint"
-              onChange={(event) => setFindText(event.target.value)}
+              onChange={(event) => {
+                setFindText(event.target.value)
+                if (!event.target.value.trim()) setOpenedInFind(NOTHING_OPENED)
+              }}
               onKeyDown={(event) => {
-                const count = search.tables.length
+                // Enter here picks a word in an input method's list. It is not for the tree.
+                if (event.nativeEvent.isComposing) return
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   event.preventDefault()
-                  if (count > 0) {
-                    const next = search.tables[(currentAt + (event.key === 'ArrowDown' ? 1 : count - 1)) % count]
-                    selectNode(tableKey(next))
-                  }
+                  step(event.key === 'ArrowDown' ? 1 : -1)
                 } else if (event.key === 'Enter') {
                   event.preventDefault()
                   openCurrent()
                 } else if (event.key === 'Escape') {
                   event.preventDefault()
-                  if (findText) setFindText('')
+                  if (findText) clearFind()
                   else event.currentTarget.blur()
                 }
               }}
@@ -649,7 +726,7 @@ export function Sidebar() {
                 aria-label="Show the whole tree again"
                 className="mr-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
                 onClick={() => {
-                  setFindText('')
+                  clearFind()
                   findBox.current?.focus()
                 }}
               >
@@ -665,26 +742,13 @@ export function Sidebar() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-2" role="tree">
+      <div id={treeId} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-2" role="tree">
         {loaded && connections.length === 0 && (
           <p className="px-3 py-1 text-[12px] leading-snug text-faint">
             Nothing saved yet. Add a connection to browse its databases here.
           </p>
         )}
-        {connections.map((connection) => {
-          const found = find ? search.connections.get(connection.id) : undefined
-          // A search shows only the connections it found something in, or could not search all of.
-          if (find && !found) return null
-          return (
-            <ConnectionNode
-              key={connection.id}
-              connection={connection}
-              onDelete={() => setDeleting(connection)}
-              find={find}
-              found={found}
-            />
-          )
-        })}
+        {tree}
       </div>
 
       <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
