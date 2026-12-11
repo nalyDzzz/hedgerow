@@ -6,6 +6,7 @@ import type {
   DriverId,
   EditRequest,
   ExecuteOptions,
+  RowCount,
   SaveResult,
   SchemaChange,
   SchemaPlan,
@@ -126,7 +127,7 @@ export interface AppApi {
     setDatabase(sessionId: string, database: string): Promise<void>
     execute(sessionId: string, sql: string, options: ExecuteOptions): Promise<StatementResult>
     /** How many rows a statement whose result is `pageable` returns with no row limit. Runs it again; `cancel` stops it. */
-    countRows(sessionId: string, sql: string): Promise<number>
+    countRows(sessionId: string, sql: string): Promise<RowCount>
     cancel(sessionId: string): Promise<void>
     /** The statement that shows a table's rows, or the rows a view keeps, written by the driver. */
     tableQuery(sessionId: string, table: TableRef, view?: TableView): Promise<string>

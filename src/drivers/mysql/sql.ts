@@ -89,14 +89,45 @@ function fragment(text: string): string {
  * edited. Each part of a view starts a line of its own: a `--` comment typed at
  * the end of a condition then ends with that line, and cannot swallow the order.
  */
-export function tableQuery(table: TableRef, view?: TableView): string {
+export function tableQuery(table: TableRef, view?: TableView, key: string[] = []): string {
   const where = fragment(view?.where ?? '')
   const orderBy = fragment(view?.orderBy ?? '')
   return (
     `SELECT * FROM ${quoteTable(table)}` +
     (where ? `\nWHERE ${where}` : '') +
-    (orderBy ? `\nORDER BY ${orderBy}` : '')
+    (orderBy ? `\nORDER BY ${orderBy}${thenBy(orderBy, key)}` : '')
   )
+}
+
+/**
+ * The columns of a unique key to order by after `orderBy`, so that rows it
+ * sorts alike still come in one order every time. Nothing when the order
+ * already ends with them or names them, or when there is no key.
+ */
+function thenBy(orderBy: string, key: string[]): string {
+  if (key.length === 0) return ''
+  // The names the order sorts by, each alone, as a header click writes them: `price` or `price` DESC.
+  const named = new Set<string>()
+  let term: Token[] = []
+  const take = () => {
+    const [first, second] = term
+    if (first && first.kind !== 'symbol' && first.kind !== 'string' && (term.length === 1 || (term.length === 2 && /^(?:ASC|DESC)$/i.test(second.text)))) {
+      named.add(first.text.toLowerCase())
+    }
+    term = []
+  }
+  let depth = 0
+  for (const token of tokenize(orderBy, { backslashEscapes: true })) {
+    if (token.kind === 'symbol' && token.text === '(') depth += 1
+    else if (token.kind === 'symbol' && token.text === ')') depth -= 1
+    if (depth === 0 && token.kind === 'symbol' && token.text === ',') take()
+    else term.push(token)
+  }
+  take()
+  if (key.every((column) => named.has(column.toLowerCase()))) return ''
+  // After a comment at the end of the order, on a line of its own.
+  const comma = /--|#|\/\*/.test(orderBy) ? '\n, ' : ', '
+  return comma + key.map(quoteIdentifier).join(', ')
 }
 
 /** The stored column a result column shows, quoted. A view can only name what the table holds. */
@@ -295,9 +326,10 @@ const WORD = /[\w$\u0080-\uffff]+/y
 /**
  * Takes a statement apart into words, quoted things and single characters.
  * Comments and white space are left out, except that what a `/*! ... *\/`
- * comment holds is kept: the server runs it.
+ * comment holds is kept: the server runs it. With `executable` false, such a
+ * comment is left out too, as a server older than the version it names leaves it.
  */
-export function tokenize(sql: string, mode: SqlMode): Token[] {
+export function tokenize(sql: string, mode: SqlMode, executable = true): Token[] {
   const found: Token[] = []
   let at = 0
   while (at < sql.length) {
@@ -307,7 +339,7 @@ export function tokenize(sql: string, mode: SqlMode): Token[] {
     } else if (char === '#' || (sql.startsWith('--', at) && (at + 2 === sql.length || /\s/.test(sql[at + 2])))) {
       const end = sql.indexOf('\n', at)
       at = end < 0 ? sql.length : end + 1
-    } else if (sql.startsWith('/*!', at)) {
+    } else if (executable && sql.startsWith('/*!', at)) {
       // Only the marker and the version number go. The end of the comment goes below.
       at += 3
       while (/\d/.test(sql[at] ?? '')) at += 1
@@ -426,10 +458,102 @@ export function isInsert(sql: string): boolean {
 
 const LEADING_SPACE_AND_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|#[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/
 
-/** True for a statement that only reads: one it is safe to run again to show what a save stored. */
+/**
+ * Every way the server may read a statement: a quote that only one way of
+ * reading strings closes could hide a word, and a server older than the
+ * version a `/*!` comment names leaves out what the comment holds.
+ */
+function readings(sql: string): Token[][] {
+  return [true, false].flatMap((backslashEscapes) => [
+    tokenize(sql, { backslashEscapes }),
+    tokenize(sql, { backslashEscapes }, false),
+  ])
+}
+
+/** Finds things in a list of tokens. */
+function tokenTests(list: Token[]) {
+  const symbol = (at: number, text: string) => list[at]?.kind === 'symbol' && list[at].text === text
+  const word = (at: number, ...texts: string[]) => list[at]?.kind === 'word' && texts.includes(list[at].text.toUpperCase())
+  /** Where the bracket opened at `at` closes, or past the end if it never does. */
+  const closing = (at: number) => {
+    let depth = 0
+    for (let index = at; index < list.length; index++) {
+      if (symbol(index, '(')) depth += 1
+      else if (symbol(index, ')') && --depth === 0) return index
+    }
+    return list.length
+  }
+  return { symbol, word, closing }
+}
+
+/**
+ * Where the main part of a statement starts: past a WITH clause, which can
+ * come before an UPDATE or a DELETE as well as a SELECT. -1 when the WITH
+ * clause does not end the way one does.
+ */
+function mainPart(list: Token[]): number {
+  const { symbol, word, closing } = tokenTests(list)
+  let at = 0
+  while (symbol(at, '(')) at += 1
+  if (!word(at, 'WITH')) return 0
+  at += word(at + 1, 'RECURSIVE') ? 2 : 1
+  for (;;) {
+    // name, name (columns), each AS (query), with commas between
+    at += 1
+    if (symbol(at, '(')) at = closing(at) + 1
+    if (!word(at, 'AS') || !symbol(at + 1, '(')) return -1
+    at = closing(at + 1) + 1
+    if (!symbol(at, ',')) return at
+    at += 1
+  }
+}
+
+/**
+ * True when a query does something besides return rows that would happen again
+ * if it ran again: puts values in variables or a file, takes or lets go of a
+ * named lock, or sets the value LAST_INSERT_ID() returns. A function of the
+ * database's own that writes cannot be told from one that does not.
+ */
+function hasSideEffects(list: Token[]): boolean {
+  const { symbol, word } = tokenTests(list)
+  return list.some(
+    (_, at) =>
+      word(at, 'INTO') ||
+      (symbol(at, ':') && symbol(at + 1, '=')) ||
+      (word(at, 'GET_LOCK', 'RELEASE_LOCK', 'RELEASE_ALL_LOCKS') && symbol(at + 1, '(')) ||
+      (word(at, 'LAST_INSERT_ID') && symbol(at + 1, '(') && !symbol(at + 2, ')')),
+  )
+}
+
+/**
+ * True for a statement that only reads: one it is safe to run again, to show
+ * what a save stored or another page of its rows. A SELECT, TABLE or WITH ...
+ * SELECT, in brackets or not, that does nothing else as it reads.
+ */
 export function isQuery(sql: string): boolean {
+  // Most statements are told apart by their first word, before anything is taken apart.
   const start = LEADING_SPACE_AND_COMMENTS.exec(sql)?.[0].length ?? 0
-  return /^(?:\(|(?:select|table|with)\b)/i.test(sql.slice(start))
+  if (!/^(?:\(|(?:select|table|with)\b)/i.test(sql.slice(start))) return false
+  return readings(sql).every((list) => {
+    const { symbol, word } = tokenTests(list)
+    let at = mainPart(list)
+    if (at < 0) return false
+    while (symbol(at, '(')) at += 1
+    return word(at, 'SELECT', 'TABLE') && !hasSideEffects(list)
+  })
+}
+
+/** True for a query that locks the rows it reads, until its transaction ends. */
+export function locksRows(sql: string): boolean {
+  if (!/\b(?:for|lock)\b/i.test(sql)) return false
+  return readings(sql).some((list) => {
+    const { word } = tokenTests(list)
+    return list.some(
+      (_, at) =>
+        (word(at, 'FOR') && word(at + 1, 'UPDATE', 'SHARE')) ||
+        (word(at, 'LOCK') && word(at + 1, 'IN') && word(at + 2, 'SHARE') && word(at + 3, 'MODE')),
+    )
+  })
 }
 
 /** A statement without the space and the semicolons after it, ready to have something put after it or around it. */
@@ -442,18 +566,23 @@ export function statementBody(sql: string): string {
  * and return at most `count`, so that a later page of a large result is not
  * sent in full only to be read past. Null when a LIMIT cannot simply go at the
  * end: the query has one of its own, has a clause that must come after it,
- * such as FOR UPDATE, or puts its rows somewhere with INTO. Such a query is
- * paged by reading past the rows before the page instead.
+ * such as FOR UPDATE, or puts its rows somewhere with INTO. Also when the whole
+ * query is in brackets: the server takes a LIMIT after them in place of one
+ * inside, and the page would hold rows the query never returns. Such a query
+ * is paged by reading past the rows before the page instead.
  */
 export function pagedQuery(sql: string, offset: number, count: number): string | null {
   if (!isQuery(sql)) return null
   const body = statementBody(sql)
   // A comment that is never closed would take in the LIMIT too.
   if (/\/\*(?![\s\S]*\*\/)/.test(body)) return null
-  // Read both ways a session may read a string: a quote that only one of them closes could hide a word.
-  const plain = [true, false].every((backslashEscapes) => {
+  const plain = readings(body).every((list) => {
+    const { symbol, closing } = tokenTests(list)
+    const main = mainPart(list)
+    const whole = (at: number) => symbol(at, '(') && closing(at) === list.length - 1
+    if (main < 0 || whole(0) || whole(main)) return false
     let depth = 0
-    for (const token of tokenize(body, { backslashEscapes })) {
+    for (const token of list) {
       if (token.kind === 'symbol') {
         if (token.text === '(') depth += 1
         else if (token.text === ')') depth -= 1

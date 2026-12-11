@@ -165,6 +165,13 @@ export interface ResultEditing {
   cannotAdd?: string
 }
 
+/** What counting a statement's rows found. */
+export interface RowCount {
+  rows: number
+  /** True when the session has a transaction open afterwards, as counting with autocommit off opens one. */
+  transaction: boolean
+}
+
 export interface RowsResult {
   kind: 'rows'
   columns: ResultColumn[]
@@ -461,10 +468,10 @@ export interface DriverSession {
   /**
    * How many rows a statement returns with no row limit, for one whose result
    * is `pageable`. Runs it again, and can be stopped with `cancel` like any
-   * statement. Rejects for a statement that does more than read, and with the
-   * database's error for one that fails.
+   * statement. Rejects for a statement that does more than read or that locks
+   * the rows it reads, and with the database's error for one that fails.
    */
-  countRows(sql: string): Promise<number>
+  countRows(sql: string): Promise<RowCount>
   /**
    * Interrupts the statement that is running, if any. The session stays usable,
    * and a statement that starts afterwards is never the one interrupted.

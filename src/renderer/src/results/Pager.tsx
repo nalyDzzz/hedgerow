@@ -101,7 +101,10 @@ export function Pager({ offset, shown, truncated, limit, total, counting, countP
       <Button
         variant="ghost"
         size="icon-sm"
-        title={`Next ${formatCount(limit)} rows`}
+        title={
+          `Next ${formatCount(limit)} rows. Each page runs the statement again: without an ORDER BY that gives ` +
+          'every row a place of its own, a row can move from one page to another.'
+        }
         aria-label="Next page"
         disabled={busy || targets.next === null}
         onClick={go(targets.next)}

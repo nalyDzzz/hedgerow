@@ -48,7 +48,8 @@ export function pageTargets({ offset, shown, truncated, limit, total }: PageAt):
     first: back ? 0 : null,
     previous: back ? Math.max(0, offset - limit) : null,
     next: truncated ? offset + shown : null,
-    last: total === undefined ? (truncated ? undefined : null) : last !== offset ? last! : null,
+    // A page that starts where the last one does but was cut short, as when the limit was raised since, is read again in full.
+    last: total === undefined ? (truncated ? undefined : null) : last !== offset || truncated ? last! : null,
   }
 }
 

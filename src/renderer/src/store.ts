@@ -212,8 +212,13 @@ export interface DiscardPrompt {
   changes: number
   /** True when closing the tab would end a session that has a transaction open, which rolls it back. */
   transaction: boolean
-  /** What the person was doing: running a statement replaces the results, closing removes them. */
-  reason: 'run' | 'close'
+  /**
+   * What the person was doing: running a statement replaces the results, closing removes them,
+   * and another page replaces the rows of one result.
+   */
+  reason: 'run' | 'close' | 'page'
+  /** With `page`, the result whose changes go. Those of the tab's other results stay. */
+  entryId?: number
 }
 
 interface State {
@@ -504,18 +509,31 @@ export const useStore = create<State>()((set, get) => {
    * Holds back something that would throw away unsaved changes until the person
    * has agreed. Returns true when it did, and `proceed` then runs on their yes.
    */
-  const askBeforeDiscarding = (tab: Tab, reason: DiscardPrompt['reason'], proceed: () => void): boolean => {
-    const changes = unsavedChanges(tab)
+  const askBeforeDiscarding = (
+    tab: Tab,
+    reason: DiscardPrompt['reason'],
+    proceed: () => void,
+    entryId?: number,
+  ): boolean => {
+    const changes =
+      entryId === undefined
+        ? unsavedChanges(tab)
+        : countChanges(tab.results.find((entry) => entry.id === entryId)?.staged)
     // Running a statement leaves a transaction as it is. Closing the tab ends its session, and the transaction with it.
     const transaction = reason === 'close' && tab.transaction
     if (changes === 0 && !transaction) return false
     afterDiscard = proceed
-    set({ discardPrompt: { tabId: tab.id, changes, transaction, reason } })
+    set({ discardPrompt: { tabId: tab.id, changes, transaction, reason, ...(entryId === undefined ? {} : { entryId }) } })
     return true
   }
 
-  const dropChanges = (id: string) =>
-    patchTab(id, (tab) => ({ results: tab.results.map((entry) => ({ ...entry, staged: undefined })) }))
+  /** Throws away the staged changes of a tab's results, or of one of them. */
+  const dropChanges = (id: string, entryId?: number) =>
+    patchTab(id, (tab) => ({
+      results: tab.results.map((entry) =>
+        entryId === undefined || entry.id === entryId ? { ...entry, staged: undefined } : entry,
+      ),
+    }))
 
   /** The tab's own session, opened on first use. Null when the tab was closed while it opened. */
   const sessionFor = async (id: string): Promise<string | null> => {
@@ -1029,9 +1047,13 @@ export const useStore = create<State>()((set, get) => {
         try {
           const sessionId = await sessionFor(id)
           if (!sessionId) return
-          const result = await inResultDatabase(id, sessionId, entry, () =>
-            api.sessions.execute(sessionId, entry.sql, { rowLimit: latest.rowLimit, offset: page }),
+          const result = await inResultDatabase(id, sessionId, entry, async () =>
+            // Stop may have been pressed while the session was opening. The page on screen then stays.
+            tabById(id)?.cancelRequested
+              ? null
+              : api.sessions.execute(sessionId, entry.sql, { rowLimit: latest.rowLimit, offset: page }),
           )
+          if (!result) return
           replace(result)
           if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
         } catch (error) {
@@ -1042,8 +1064,8 @@ export const useStore = create<State>()((set, get) => {
           patchTab(id, { running: false, cancelRequested: false })
         }
       }
-      // Another page replaces the rows on screen, and unsaved changes to them would go too.
-      if (!askBeforeDiscarding(tab, 'run', () => void proceed())) await proceed()
+      // Another page replaces the rows of this result, and unsaved changes to them would go too.
+      if (!askBeforeDiscarding(tab, 'page', () => void proceed(), entryId)) await proceed()
     },
 
     async countRows(id, entryId) {
@@ -1061,9 +1083,14 @@ export const useStore = create<State>()((set, get) => {
       try {
         sessionId = await sessionFor(id)
         if (!sessionId) return undefined
-        const total = await inResultDatabase(id, sessionId, entry, () => api.sessions.countRows(sessionId!, entry.sql))
-        note({ total })
-        return total
+        const counted = await inResultDatabase(id, sessionId, entry, async () => {
+          // Stop may have been pressed while the session was opening.
+          if (tabById(id)?.cancelRequested) throw Object.assign(new Error(COUNT_STOPPED), { code: 'ER_QUERY_INTERRUPTED' })
+          return api.sessions.countRows(sessionId!, entry.sql)
+        })
+        note({ total: counted.rows })
+        patchTab(id, (latest) => (latest.sessionId === sessionId ? { transaction: counted.transaction } : {}))
+        return counted.rows
       } catch (error) {
         const stopped = (error as { code?: string }).code === 'ER_QUERY_INTERRUPTED' || tabById(id)?.cancelRequested
         const problem = stopped
@@ -1275,10 +1302,9 @@ export const useStore = create<State>()((set, get) => {
         const added = entry.staged?.added ?? []
         const ids = added.map((_, index) => outcome.insertIds?.[statements.length - added.length + index] ?? null)
         const outside = entry.result.kind === 'rows' ? rowsOutside(entry.result, added, ids, result) : 0
-        // Rows added or deleted make a count wrong, and it is counted again when asked. Edited cells leave it as it was.
-        const sameRows = added.length === 0 && Object.keys(entry.staged?.deleted ?? {}).length === 0
-        const total = seenTotal(result) ?? (sameRows ? entry.total : undefined)
-        replaceEntry({ result, outside: outside || undefined, total, countProblem: undefined })
+        // A count from before may be wrong now: rows were added or deleted, or an edited cell took a row
+        // out of what the query keeps, or into it. It is counted again when asked.
+        replaceEntry({ result, outside: outside || undefined, total: seenTotal(result), countProblem: undefined })
         // Not the database: the rows are read by a query, which cannot change it, and the session was put back where it was.
         patchTab(id, (latest) => ({
           ...(latest.sessionId === sessionId ? { transaction: result.transaction } : {}),
@@ -1307,7 +1333,7 @@ export const useStore = create<State>()((set, get) => {
       afterDiscard = null
       set({ discardPrompt: null })
       if (!prompt || !discard) return
-      dropChanges(prompt.tabId)
+      dropChanges(prompt.tabId, prompt.entryId)
       proceed?.()
     },
 
