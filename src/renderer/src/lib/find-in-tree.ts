@@ -7,6 +7,17 @@
 /** Databases the server keeps for itself. They come last in the tree, and are only searched once read. */
 export const SYSTEM_DATABASES = new Set(['information_schema', 'mysql', 'performance_schema', 'sys'])
 
+/**
+ * The keys the tree knows its rows by, for opening and selecting them. Names may
+ * hold any character, colons included, so the parts are kept apart by JSON and
+ * not by a separator a name could contain.
+ */
+export const nodeKey = {
+  connection: (connectionId: string) => JSON.stringify(['c', connectionId]),
+  database: (connectionId: string, database: string) => JSON.stringify(['d', connectionId, database]),
+  table: (connectionId: string, database: string, table: string) => JSON.stringify(['t', connectionId, database, table]),
+}
+
 /** A connection's databases in the order the tree shows them: the server's own last, the rest by name. */
 export function treeOrder(databases: string[]): string[] {
   return [...databases].sort(

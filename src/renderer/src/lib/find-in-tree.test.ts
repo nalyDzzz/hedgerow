@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchAt, searchTree, treeOrder, type SearchedConnection } from './find-in-tree'
+import { matchAt, nodeKey, searchTree, treeOrder, type SearchedConnection } from './find-in-tree'
 
 const ready = (...names: string[]) => ({ status: 'ready' as const, tables: names.map((name) => ({ name })) })
 
@@ -69,5 +69,12 @@ describe('searching the tree', () => {
 describe('the order of databases in the tree', () => {
   it('puts the server’s own last and the rest by name', () => {
     expect(treeOrder(['sys', 'shop', 'archive', 'mysql'])).toEqual(['archive', 'shop', 'mysql', 'sys'])
+  })
+})
+
+describe('the keys of rows in the tree', () => {
+  it('keeps names with colons apart', () => {
+    expect(nodeKey.table('dev', 'db:archive', 'invoices')).not.toBe(nodeKey.table('dev', 'db', 'archive:invoices'))
+    expect(nodeKey.database('dev', 'a')).not.toBe(nodeKey.table('dev', 'a', ''))
   })
 })
