@@ -253,7 +253,7 @@
     left: 0;
     z-index: 1;
     flex: none;
-    width: 56px;
+    width: var(--gutter-width, 56px);
     height: 28px;
     padding: 0 10px;
     line-height: 27px;

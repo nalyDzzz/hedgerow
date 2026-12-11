@@ -21,6 +21,8 @@ interface FindBarProps {
   loaded: number
   /** More rows exist in the database than were loaded. */
   truncated: boolean
+  /** How many rows of the result come before the loaded ones, on a later page. */
+  offset?: number
   onFind(text: string): void
   /** Set while a click on a column header has the loaded rows in another order. */
   order?: ShownOrder | null
@@ -33,9 +35,14 @@ interface FindBarProps {
  * What a search or an order made here covers, and what it does not. Said for
  * as long as either is on, because both look like something the database did.
  */
-function scopeOf(searched: boolean, order: ShownOrder | null, loaded: number, truncated: boolean): string {
+function scopeOf(searched: boolean, order: ShownOrder | null, loaded: number, truncated: boolean, offset: number): string {
   const done = searched && order ? 'searched and ordered' : searched ? 'searched' : 'ordered'
   const text = order && !order.exact ? ' Text is put in dictionary order, which may not be the order its collation gives.' : ''
+  if (offset > 0) {
+    return order
+      ? `Only the rows on this page are ${done}. The database holds more, and they may belong among these.${text}`
+      : 'Rows on other pages are in the database and are not searched.'
+  }
   if (truncated) {
     // The first thing to know: the lowest value on screen may not be the lowest there is.
     return order
@@ -52,10 +59,20 @@ function scopeOf(searched: boolean, order: ShownOrder | null, loaded: number, tr
  * the database, and a row beyond the row limit is neither found nor ordered
  * here. The bar says so for as long as a search or an order is on.
  */
-export function FindBar({ find, matches, loaded, truncated, onFind, order = null, onClearOrder, children }: FindBarProps) {
+export function FindBar({
+  find,
+  matches,
+  loaded,
+  truncated,
+  offset = 0,
+  onFind,
+  order = null,
+  onClearOrder,
+  children,
+}: FindBarProps) {
   const active = Boolean(find) || order !== null
   // Kept short enough to be read whole beside the box, and said in full on hover in case it is not.
-  const scope = active ? scopeOf(Boolean(find), order, loaded, truncated) : ''
+  const scope = active ? scopeOf(Boolean(find), order, loaded, truncated, offset) : ''
   const Arrow = order?.direction === 'desc' ? ArrowDown : ArrowUp
   return (
     <div className="flex h-8 shrink-0 items-center gap-2.5 border-b border-border bg-card pl-2 pr-1.5 text-[12px]">
@@ -132,7 +149,11 @@ export function FindBar({ find, matches, loaded, truncated, onFind, order = null
         </span>
       ) : (
         <span className="truncate text-faint">
-          {truncated ? 'Looks through the rows loaded here, not the ones beyond the limit.' : 'Looks through the rows loaded here.'}
+          {offset > 0
+            ? 'Looks through the rows on this page, not the ones on other pages.'
+            : truncated
+              ? 'Looks through the rows loaded here, not the ones beyond the limit.'
+              : 'Looks through the rows loaded here.'}
         </span>
       )}
       <div className="flex-1" />
