@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { ResizeHandle } from '@/components/ResizeHandle'
 import { cellText, formatCount, formatDuration, plural } from '@/lib/format'
 import { orderIsExact, orderRows } from '@/lib/order'
+import { isPaged, lastPage } from '@/lib/pages'
 import { MOD, cn, modalOpen, shortcut } from '@/lib/utils'
 import {
   CONNECTION_LOST,
@@ -16,6 +17,7 @@ import {
   type Tab,
 } from '@/store'
 import { FindBar } from './FindBar'
+import { Pager } from './Pager'
 import { ResultsGrid } from './ResultsGrid'
 import { SaveChangesDialog, type SavePlan } from './SaveChangesDialog'
 import { StatementButton } from './StatementButton'
@@ -157,6 +159,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     changeView,
     setFind,
     setOrder,
+    turnPage,
+    countRows,
   } = useStore.getState()
   const [inspectorWidth, setInspectorWidth] = useState(380)
   /** The cell the grid asked the value panel to edit, as "row:column", and which request that was. */
@@ -172,6 +176,9 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   // New rows are shown after the rows of the result.
   const added = staged?.added ?? []
   const stored = rowsResult?.rows.length ?? 0
+  const offset = rowsResult?.offset ?? 0
+  // One page of several. The pager says which, and moves between them.
+  const paged = rowsResult !== null && Boolean(rowsResult.pageable) && isPaged({ offset, truncated: rowsResult.truncated })
 
   // A tab that shows one table is filtered and ordered by the database. Any other result can only be
   // searched and ordered where it is, in the rows that were loaded. The two are kept apart so neither
@@ -303,7 +310,33 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
           </div>
         )}
 
-        {tab.running ? (
+        {paged && rowsResult && entry ? (
+          // Kept in place while a page loads, so the buttons do not move under the pointer.
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Pager
+              offset={offset}
+              shown={stored}
+              truncated={rowsResult.truncated}
+              limit={tab.rowLimit}
+              total={entry.total}
+              counting={tab.counting}
+              countProblem={entry.countProblem}
+              busy={tab.running}
+              onPage={(target) => void turnPage(tab.id, target)}
+              onCount={async (then) => {
+                const total = await countRows(tab.id)
+                if (then !== 'last' || total === undefined) return
+                const last = lastPage(offset, tab.rowLimit, total)
+                if (last !== offset) void turnPage(tab.id, last)
+              }}
+            />
+            {tab.running && !tab.counting ? (
+              <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Running" />
+            ) : (
+              <span className="shrink-0 text-faint">{formatDuration(rowsResult.durationMs)}</span>
+            )}
+          </span>
+        ) : tab.running ? (
           <span className="flex items-center gap-1.5 text-muted-foreground">
             <LoaderCircle className="size-3.5 animate-spin" />
             Running…
@@ -371,7 +404,10 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
         )}
         {(showNote || changes > 0 || editing) && <div className="mx-0.5 h-3.5 w-px shrink-0 bg-border" />}
 
-        <label className="flex shrink-0 items-center gap-1.5 text-muted-foreground" title="Applies from the next run">
+        <label
+          className="flex shrink-0 items-center gap-1.5 text-muted-foreground"
+          title="How many rows a statement shows at a time, and a page holds. Applies from the next run or page."
+        >
           Limit
           <select
             value={tab.rowLimit}
@@ -411,6 +447,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             matches={visible?.length ?? stored}
             loaded={stored}
             truncated={rowsResult.truncated}
+            offset={offset}
             onFind={(text) => setFind(tab.id, text)}
             order={
               order && {
@@ -453,6 +490,17 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             <ErrorView sql={entry.sql} result={entry.result} />
           ) : entry.result.kind === 'ok' ? (
             <OkView sql={entry.sql} result={entry.result} />
+          ) : entry.result.rows.length === 0 && added.length === 0 && offset > 0 ? (
+            <div className="h-full overflow-auto p-4">
+              <p className="text-[13px] font-medium">No rows past the first {formatCount(offset)}.</p>
+              <p className="mt-0.5 text-[12px] text-muted-foreground">
+                The statement returns fewer rows than it did, or fewer than the count said.
+              </p>
+              <Button className="mt-3" disabled={tab.running} onClick={() => void turnPage(tab.id, 0)}>
+                Back to the first page
+              </Button>
+              <Statement sql={entry.sql} />
+            </div>
           ) : entry.result.rows.length === 0 && added.length === 0 ? (
             <div className="h-full overflow-auto p-4">
               <p className="text-[13px] font-medium">No rows matched.</p>

@@ -56,6 +56,7 @@ const features = tableFeatures({ columnSizingFeature, columnResizingFeature })
 
 const ROW_HEIGHT = 28
 const HEADER_HEIGHT = 44
+/** The narrowest the row numbers are drawn. A page far into a result needs more room for its numbers. */
 const GUTTER_WIDTH = 56
 /** Advance width of one character of the grid's 12px monospace font. */
 const CHAR_WIDTH = 7.25
@@ -129,6 +130,8 @@ interface GridRowProps {
   unset?: (string | null)[]
   /** The rows were put in another order here, so a row's number is no longer where it stands. */
   moved?: boolean
+  /** How many rows of the result come before the first one loaded, on a later page. */
+  first: number
 }
 
 const GridRow = memo(function GridRow({
@@ -142,6 +145,7 @@ const GridRow = memo(function GridRow({
   deleted,
   unset,
   moved,
+  first,
 }: GridRowProps) {
   return (
     <div
@@ -160,11 +164,11 @@ const GridRow = memo(function GridRow({
           row === undefined
             ? 'A new row, not saved yet'
             : moved
-              ? `Row ${formatCount(index + 1)} as the statement returned it`
+              ? `Row ${formatCount(first + index + 1)} as the statement returned it`
               : undefined
         }
       >
-        {row === undefined ? '+' : index + 1}
+        {row === undefined ? '+' : first + index + 1}
       </div>
       {columns.map((column, col) => {
         const changed = edits !== undefined && col in edits
@@ -419,7 +423,10 @@ export function ResultsGrid({
   const table = useTable({ features, columns, data: rows, columnResizeMode: 'onChange' })
   const headers = table.getHeaderGroups()[0]?.headers ?? []
   const widths = headers.map((header) => header.getSize())
-  const gridWidth = GUTTER_WIDTH + widths.reduce((sum, width) => sum + width, 0)
+  // Rows on a later page go on from the number the page starts at.
+  const first = result.offset ?? 0
+  const gutter = Math.max(GUTTER_WIDTH, Math.ceil(20 + String(first + rows.length).length * CHAR_WIDTH))
+  const gridWidth = gutter + widths.reduce((sum, width) => sum + width, 0)
 
   const virtualizer = useVirtualizer({
     count: total,
@@ -431,7 +438,7 @@ export function ResultsGrid({
   })
 
   // Widths live in CSS variables so resizing a column re-renders no rows.
-  const sizeVars: Record<string, string> = { '--grid-width': `${gridWidth}px` }
+  const sizeVars: Record<string, string> = { '--grid-width': `${gridWidth}px`, '--gutter-width': `${gutter}px` }
   widths.forEach((width, index) => {
     sizeVars[`--w-${index}`] = `${width}px`
   })
@@ -467,7 +474,7 @@ export function ResultsGrid({
     if (!element) return
     const left = widths.slice(0, cell.col).reduce((sum, width) => sum + width, 0)
     const right = left + widths[cell.col]
-    const visible = element.clientWidth - GUTTER_WIDTH
+    const visible = element.clientWidth - gutter
     if (left < element.scrollLeft) element.scrollLeft = left
     else if (right > element.scrollLeft + visible) element.scrollLeft = right - visible
   }
@@ -619,7 +626,7 @@ export function ResultsGrid({
 
   const editorStyle = (cell: CellRef): CSSProperties => ({
     top: HEADER_HEIGHT + positionOf(cell.row) * ROW_HEIGHT,
-    left: GUTTER_WIDTH + widths.slice(0, cell.col).reduce((sum, width) => sum + width, 0),
+    left: gutter + widths.slice(0, cell.col).reduce((sum, width) => sum + width, 0),
     width: widths[cell.col],
     height: ROW_HEIGHT,
   })
@@ -669,7 +676,7 @@ export function ResultsGrid({
             >
               <div
                 className="sticky left-0 z-10 shrink-0 border-r border-border bg-card"
-                style={{ width: GUTTER_WIDTH }}
+                style={{ width: gutter }}
               />
               {headers.map((header, index) => {
                 const column = result.columns[index]
@@ -766,6 +773,7 @@ export function ResultsGrid({
                     edits={row.cells}
                     deleted={false}
                     unset={unset}
+                    first={first}
                   />
                 )
               }
@@ -785,6 +793,7 @@ export function ResultsGrid({
                   edits={deleted ? undefined : staged?.cells[index]}
                   deleted={deleted}
                   moved={moved}
+                  first={first}
                 />
               )
             })}

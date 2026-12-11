@@ -85,6 +85,14 @@ export interface ResultEntry {
   order?: LocalOrder
   /** How many times a filter or an order put new rows in this entry's place. The grid goes back to the top when it changes. */
   views?: number
+  /**
+   * How many rows the statement returns with no row limit, once that is known:
+   * counted when asked, or seen when the last page was read. Rows added or
+   * deleted since are not in it.
+   */
+  total?: number
+  /** Why counting the rows failed, until the next count or page. */
+  countProblem?: string
 }
 
 export interface CellRef {
@@ -124,6 +132,8 @@ export interface Tab {
   backslashEscapes: boolean | null
   sql: string
   running: boolean
+  /** True while what runs is a count of the active result's rows, and its rows stay on screen. */
+  counting: boolean
   cancelRequested: boolean
   results: ResultEntry[]
   activeResult: number
@@ -139,6 +149,9 @@ export interface SortedBy {
 }
 
 export const NO_VIEW: TableView = { where: '', orderBy: '' }
+
+/** Said beside the count of a result's rows when counting them was stopped. */
+export const COUNT_STOPPED = 'Counting was stopped.'
 
 /** Said wherever a tab finds that its connection is gone, before the way to carry on. */
 export const CONNECTION_LOST =
@@ -244,6 +257,13 @@ interface State {
   cancel(id: string): Promise<void>
   selectCell(id: string, cell: CellRef | null): void
   setActiveResult(id: string, index: number): void
+  /**
+   * Shows another page of the active result: the rows from `offset` on, as many
+   * as the row limit allows. The statement runs again and is not changed.
+   */
+  turnPage(id: string, offset: number): Promise<void>
+  /** Counts the rows the active result's statement returns with no row limit, and gives the count. Runs it again. */
+  countRows(id: string): Promise<number | undefined>
 
   /**
    * Shows a table tab's rows with a filter and an order as they were typed. The
@@ -409,6 +429,16 @@ function rowsOutside(before: RowsResult, added: NewRow[], ids: (string | null)[]
   return outside
 }
 
+/**
+ * How many rows the statement returns in all, when a page shows it: the page
+ * ends before the row limit, so it is the last. Not when it is empty, since the
+ * rows may then have ended anywhere before it.
+ */
+function seenTotal(result: StatementResult): number | undefined {
+  if (result.kind !== 'rows' || result.truncated || result.rows.length === 0) return undefined
+  return (result.offset ?? 0) + result.rows.length
+}
+
 export const useStore = create<State>()((set, get) => {
   const patchTab = (id: string, patch: Partial<Tab> | ((tab: Tab) => Partial<Tab>)) =>
     set((state) => ({
@@ -531,6 +561,7 @@ export const useStore = create<State>()((set, get) => {
       backslashEscapes: null,
       sql: options.sql ?? '',
       running: false,
+      counting: false,
       cancelRequested: false,
       results: [],
       activeResult: 0,
@@ -933,6 +964,87 @@ export const useStore = create<State>()((set, get) => {
       patchTab(id, { activeResult: index, selected: null })
     },
 
+    async turnPage(id, offset) {
+      const tab = tabById(id)
+      const entry = tab?.results[tab.activeResult]
+      if (!tab || tab.running || entry?.result.kind !== 'rows' || !entry.result.pageable) return
+      const page = Math.max(0, Math.floor(offset))
+
+      const proceed = async () => {
+        const latest = tabById(id)
+        if (!latest || latest.running) return
+        const replace = (result: StatementResult) =>
+          patchTab(id, (now) => ({
+            results: now.results.map((item) =>
+              // Stopped on the way, the page that was on screen stays.
+              item.id === entry.id && !(result.kind === 'error' && result.code === 'ER_QUERY_INTERRUPTED')
+                ? {
+                    id: entry.id,
+                    sql: entry.sql,
+                    result,
+                    find: item.find,
+                    // An order made here would only order this page, and pass for an order of them all.
+                    views: (item.views ?? 0) + 1,
+                    total: seenTotal(result) ?? item.total,
+                  }
+                : item,
+            ),
+            database: result.database,
+            transaction: result.transaction,
+            ...stringReading(result),
+          }))
+
+        patchTab(id, { running: true, cancelRequested: false, selected: null })
+        try {
+          const sessionId = await sessionFor(id)
+          if (!sessionId) return
+          const result = await api.sessions.execute(sessionId, entry.sql, { rowLimit: latest.rowLimit, offset: page })
+          replace(result)
+          if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
+        } catch (error) {
+          // The call itself failed, so the session is gone; the next run opens a new one.
+          replace({ kind: 'error', message: message(error), durationMs: 0, database: latest.database, transaction: false })
+          patchTab(id, { sessionId: null, transaction: false })
+        } finally {
+          patchTab(id, { running: false, cancelRequested: false })
+        }
+      }
+      // Another page replaces the rows on screen, and unsaved changes to them would go too.
+      if (!askBeforeDiscarding(tab, 'run', () => void proceed())) await proceed()
+    },
+
+    async countRows(id) {
+      const tab = tabById(id)
+      const entry = tab?.results[tab.activeResult]
+      if (!tab || tab.running || entry?.result.kind !== 'rows' || !entry.result.pageable) return undefined
+      const note = (patch: Partial<ResultEntry>) =>
+        patchTab(id, (latest) => ({
+          results: latest.results.map((item) => (item.id === entry.id ? { ...item, ...patch } : item)),
+        }))
+
+      patchTab(id, { running: true, counting: true, cancelRequested: false })
+      note({ countProblem: undefined })
+      let sessionId: string | null = null
+      try {
+        sessionId = await sessionFor(id)
+        if (!sessionId) return undefined
+        const total = await api.sessions.countRows(sessionId, entry.sql)
+        note({ total })
+        return total
+      } catch (error) {
+        const stopped = (error as { code?: string }).code === 'ER_QUERY_INTERRUPTED' || tabById(id)?.cancelRequested
+        const problem = stopped
+          ? COUNT_STOPPED
+          : sessionId
+            ? await explainFailure(id, sessionId, error, 'Count again to reconnect.')
+            : message(error)
+        note({ countProblem: problem })
+        return undefined
+      } finally {
+        patchTab(id, { running: false, counting: false, cancelRequested: false })
+      }
+    },
+
     async applyView(id, view) {
       const typed = { where: view.where.trim(), orderBy: view.orderBy.trim() }
       await openView(id, async (_sessionId, tab) => ({
@@ -1120,13 +1232,18 @@ export const useStore = create<State>()((set, get) => {
         replaceEntry({ staged: undefined, saved: countChanges(entry.staged), outside: undefined })
         // Read the rows again instead of trusting what was typed: the stored value is what
         // the server made of it, and a trigger or a default may have changed more.
-        const result = await api.sessions.execute(sessionId, entry.sql, { rowLimit: tab.rowLimit })
+        // The same page again.
+        const offset = entry.result.kind === 'rows' ? entry.result.offset : undefined
+        const result = await api.sessions.execute(sessionId, entry.sql, { rowLimit: tab.rowLimit, offset })
         if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
         // The new rows were the last statements, in the order they were added.
         const added = entry.staged?.added ?? []
         const ids = added.map((_, index) => outcome.insertIds?.[statements.length - added.length + index] ?? null)
         const outside = entry.result.kind === 'rows' ? rowsOutside(entry.result, added, ids, result) : 0
-        replaceEntry({ result, outside: outside || undefined })
+        // Rows added or deleted make a count wrong, and it is counted again when asked. Edited cells leave it as it was.
+        const sameRows = added.length === 0 && Object.keys(entry.staged?.deleted ?? {}).length === 0
+        const total = seenTotal(result) ?? (sameRows ? entry.total : undefined)
+        replaceEntry({ result, outside: outside || undefined, total, countProblem: undefined })
         patchTab(id, (latest) => ({
           database: result.database,
           ...(latest.sessionId === sessionId ? { transaction: result.transaction } : {}),

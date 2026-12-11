@@ -27,6 +27,9 @@ be added without touching the UI.
   `DELIMITER` line
 - A mark on a tab that has a transaction open, and a question before closing it rolls the transaction back
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
+- Pages for a result longer than the row limit: step to the next page or back, or count the rows and go to
+  the last. Each page runs the query again and the editor's statement is left as it is. Only a statement
+  that just reads gets pages, since running it again must not change anything
 - A value panel that formats JSON, including JSON stored in text columns, without altering numbers
 - Edit cells, add rows and delete rows in the results grid. Changes are staged, you see the exact SQL before
   it runs, and a save is one transaction that takes effect only if every statement changes exactly one row.
