@@ -258,12 +258,16 @@ interface State {
   selectCell(id: string, cell: CellRef | null): void
   setActiveResult(id: string, index: number): void
   /**
-   * Shows another page of the active result: the rows from `offset` on, as many
-   * as the row limit allows. The statement runs again and is not changed.
+   * Shows another page of one of a tab's results: the rows from `offset` on, as
+   * many as the row limit allows. The statement runs again, in the database it
+   * ran in the first time, and is not changed.
    */
-  turnPage(id: string, offset: number): Promise<void>
-  /** Counts the rows the active result's statement returns with no row limit, and gives the count. Runs it again. */
-  countRows(id: string): Promise<number | undefined>
+  turnPage(id: string, entryId: number, offset: number): Promise<void>
+  /**
+   * Counts the rows one of a tab's results would have with no row limit, and gives
+   * the count. Runs its statement again, in the database it ran in the first time.
+   */
+  countRows(id: string, entryId: number): Promise<number | undefined>
 
   /**
    * Shows a table tab's rows with a filter and an order as they were typed. The
@@ -542,6 +546,32 @@ export const useStore = create<State>()((set, get) => {
     if (await api.sessions.usable(sessionId).catch(() => false)) return message(error)
     forgetSession(id, sessionId)
     return `${CONNECTION_LOST} ${again}`
+  }
+
+  /**
+   * Runs something on a tab's session in the database a result was read in, then
+   * puts the session back where it was. A name the result's statement did not
+   * qualify then means the table it meant the first time, even after the tab
+   * was moved to another database or a later statement ran USE.
+   */
+  const inResultDatabase = async <T,>(id: string, sessionId: string, entry: ResultEntry, work: () => Promise<T>) => {
+    const wanted = entry.result.database
+    const now = tabById(id)?.database ?? null
+    if (!wanted || wanted === now) return work()
+    await api.sessions.setDatabase(sessionId, wanted)
+    try {
+      return await work()
+    } finally {
+      // A session cannot be taken out of a database again, only moved to another.
+      if (now) await api.sessions.setDatabase(sessionId, now).catch(() => {})
+      if (tabById(id)?.sessionId === sessionId) patchTab(id, { database: now ?? wanted })
+    }
+  }
+
+  /** One of a tab's results, while it shows rows that can be paged. */
+  const pageableEntry = (tab: Tab | undefined, entryId: number) => {
+    const entry = tab?.results.find((item) => item.id === entryId)
+    return entry?.result.kind === 'rows' && entry.result.pageable ? entry : undefined
   }
 
   const createTab = (connectionId: string, options: NewTabOptions): Tab => {
@@ -964,15 +994,16 @@ export const useStore = create<State>()((set, get) => {
       patchTab(id, { activeResult: index, selected: null })
     },
 
-    async turnPage(id, offset) {
+    async turnPage(id, entryId, offset) {
       const tab = tabById(id)
-      const entry = tab?.results[tab.activeResult]
-      if (!tab || tab.running || entry?.result.kind !== 'rows' || !entry.result.pageable) return
+      if (!tab || tab.running || !pageableEntry(tab, entryId)) return
       const page = Math.max(0, Math.floor(offset))
 
       const proceed = async () => {
         const latest = tabById(id)
-        if (!latest || latest.running) return
+        // Asked first, the result may have been run again or closed by the time the answer came.
+        const entry = pageableEntry(latest, entryId)
+        if (!latest || latest.running || !entry) return
         const replace = (result: StatementResult) =>
           patchTab(id, (now) => ({
             results: now.results.map((item) =>
@@ -989,7 +1020,7 @@ export const useStore = create<State>()((set, get) => {
                   }
                 : item,
             ),
-            database: result.database,
+            // Not the database: a query cannot change it, and the session was put back where it was.
             transaction: result.transaction,
             ...stringReading(result),
           }))
@@ -998,7 +1029,9 @@ export const useStore = create<State>()((set, get) => {
         try {
           const sessionId = await sessionFor(id)
           if (!sessionId) return
-          const result = await api.sessions.execute(sessionId, entry.sql, { rowLimit: latest.rowLimit, offset: page })
+          const result = await inResultDatabase(id, sessionId, entry, () =>
+            api.sessions.execute(sessionId, entry.sql, { rowLimit: latest.rowLimit, offset: page }),
+          )
           replace(result)
           if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
         } catch (error) {
@@ -1013,10 +1046,10 @@ export const useStore = create<State>()((set, get) => {
       if (!askBeforeDiscarding(tab, 'run', () => void proceed())) await proceed()
     },
 
-    async countRows(id) {
+    async countRows(id, entryId) {
       const tab = tabById(id)
-      const entry = tab?.results[tab.activeResult]
-      if (!tab || tab.running || entry?.result.kind !== 'rows' || !entry.result.pageable) return undefined
+      const entry = pageableEntry(tab, entryId)
+      if (!tab || tab.running || !entry) return undefined
       const note = (patch: Partial<ResultEntry>) =>
         patchTab(id, (latest) => ({
           results: latest.results.map((item) => (item.id === entry.id ? { ...item, ...patch } : item)),
@@ -1028,7 +1061,7 @@ export const useStore = create<State>()((set, get) => {
       try {
         sessionId = await sessionFor(id)
         if (!sessionId) return undefined
-        const total = await api.sessions.countRows(sessionId, entry.sql)
+        const total = await inResultDatabase(id, sessionId, entry, () => api.sessions.countRows(sessionId!, entry.sql))
         note({ total })
         return total
       } catch (error) {
@@ -1234,7 +1267,9 @@ export const useStore = create<State>()((set, get) => {
         // the server made of it, and a trigger or a default may have changed more.
         // The same page again.
         const offset = entry.result.kind === 'rows' ? entry.result.offset : undefined
-        const result = await api.sessions.execute(sessionId, entry.sql, { rowLimit: tab.rowLimit, offset })
+        const result = await inResultDatabase(id, sessionId, entry, () =>
+          api.sessions.execute(sessionId, entry.sql, { rowLimit: tab.rowLimit, offset }),
+        )
         if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
         // The new rows were the last statements, in the order they were added.
         const added = entry.staged?.added ?? []
@@ -1244,8 +1279,8 @@ export const useStore = create<State>()((set, get) => {
         const sameRows = added.length === 0 && Object.keys(entry.staged?.deleted ?? {}).length === 0
         const total = seenTotal(result) ?? (sameRows ? entry.total : undefined)
         replaceEntry({ result, outside: outside || undefined, total, countProblem: undefined })
+        // Not the database: the rows are read by a query, which cannot change it, and the session was put back where it was.
         patchTab(id, (latest) => ({
-          database: result.database,
           ...(latest.sessionId === sessionId ? { transaction: result.transaction } : {}),
           ...stringReading(result),
         }))
