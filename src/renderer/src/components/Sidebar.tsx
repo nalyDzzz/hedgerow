@@ -519,26 +519,21 @@ export function Sidebar() {
     () => searchTree(connections.map((connection) => ({ id: connection.id, live: live[connection.id] })), find),
     [connections, live, find],
   )
-  /** The table the arrow keys are on, by its place among those found. */
-  const [current, setCurrent] = useState(0)
-  const currentTable = search.tables[Math.min(current, search.tables.length - 1)] as FoundTable | undefined
-
-  useEffect(() => setCurrent(0), [find])
-
-  // A table clicked among those found is where the arrow keys go on from.
+  /**
+   * The table the arrow keys are on: the one selected in the tree, when it is among
+   * those found, and otherwise the first. It is the tree's selection and nothing
+   * else, so there is no second piece of state to keep in step with it.
+   */
   const selectedNode = useStore((state) => state.selectedNode)
-  useEffect(() => {
-    const at = search.tables.findIndex((table) => tableKey(table) === selectedNode)
-    if (at >= 0) setCurrent(at)
-  }, [selectedNode, search])
+  const currentAt = Math.max(0, search.tables.findIndex((table) => tableKey(table) === selectedNode))
+  const currentKey = search.tables[currentAt] ? tableKey(search.tables[currentAt]) : null
 
-  // The tree follows the arrow keys, and scrolls to keep the table they are on in view.
+  // A search that leaves the selection out selects the first table it found. Either way the tree keeps it in view.
   useEffect(() => {
-    if (!find || !currentTable) return
-    const key = tableKey(currentTable)
-    selectNode(key)
-    document.querySelector(`[data-node="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [find, currentTable?.connectionId, currentTable?.database, currentTable?.table])
+    if (!find || !currentKey) return
+    if (useStore.getState().selectedNode !== currentKey) selectNode(currentKey)
+    document.querySelector(`[data-node="${CSS.escape(currentKey)}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [find, currentKey, selectNode])
 
   // A search reads the tables of the databases it needs, when there are not too many of them.
   useEffect(() => {
@@ -567,8 +562,16 @@ export function Sidebar() {
   }, [])
 
   const openCurrent = () => {
-    if (!currentTable) return
-    const { connectionId, database, table } = currentTable
+    // Typed a moment ago, the text may not have reached the tree yet. Enter goes by what is typed.
+    const typed = findText.trim()
+    const latest =
+      typed === find
+        ? search
+        : searchTree(connections.map((connection) => ({ id: connection.id, live: live[connection.id] })), typed)
+    const selected = useStore.getState().selectedNode
+    const target = latest.tables.find((table) => tableKey(table) === selected) ?? latest.tables[0]
+    if (!target) return
+    const { connectionId, database, table } = target
     const { toggleNode, newTab } = useStore.getState()
     toggleNode(`c:${connectionId}`, true)
     toggleNode(`d:${connectionId}:${database}`, true)
@@ -625,7 +628,10 @@ export function Sidebar() {
                 const count = search.tables.length
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   event.preventDefault()
-                  if (count > 0) setCurrent((at) => (Math.min(at, count - 1) + (event.key === 'ArrowDown' ? 1 : count - 1)) % count)
+                  if (count > 0) {
+                    const next = search.tables[(currentAt + (event.key === 'ArrowDown' ? 1 : count - 1)) % count]
+                    selectNode(tableKey(next))
+                  }
                 } else if (event.key === 'Enter') {
                   event.preventDefault()
                   openCurrent()
