@@ -163,6 +163,8 @@ describe('names', () => {
     expect(matchColumns(['Email', 'id', 'extra'], ['id', 'email', 'name'], true)).toEqual(['email', 'id', null])
     expect(matchColumns(['a', 'b', 'c', 'd'], ['id', 'email', 'name'], true)).toEqual(['id', 'email', 'name', null])
     expect(matchColumns(['id', 'name'], ['name', 'id'], false)).toEqual(['name', 'id'])
+    // Names as the file writes them: a dot is not the underscore a new table would get in its place.
+    expect(matchColumns(['order.id', 'order_id'], ['order_id', 'note'], true)).toEqual([null, 'order_id'])
   })
 })
 
