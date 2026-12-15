@@ -15,6 +15,9 @@ const { api, server } = vi.hoisted(() => {
     answer: null as Record<string, unknown> | null,
     /** The same for `applyEdits`. */
     saveAnswer: null as Record<string, unknown> | null,
+    /** The saved connection, as `connections.list` gives it. */
+    connection: {} as Record<string, unknown>,
+    readOnly: false,
   }
   const state = (sessionId: string) => server.sessions.get(sessionId)!
   const said = (sessionId: string) => ({
@@ -44,6 +47,14 @@ const { api, server } = vi.hoisted(() => {
       fillParameters: vi.fn(),
     },
     history: { record: vi.fn(async () => {}) },
+    connections: {
+      /** Keeps only whether the connection is read-only, which is all these tests change. */
+      save: vi.fn(async (input: { readOnly?: boolean }) => {
+        server.readOnly = input.readOnly ?? server.readOnly
+        return { ...server.connection, readOnly: server.readOnly }
+      }),
+      list: vi.fn(async () => [{ ...server.connection, readOnly: server.readOnly }]),
+    },
     sessions: {
       open: vi.fn(async () => {
         const sessionId = `s${++server.opened}`
@@ -118,6 +129,8 @@ function tab(): Tab {
 
 /** Opens a tab on the connection, as read-only or not, and gives its id. */
 function openTab(readOnly = false): string {
+  server.connection = connection as unknown as Record<string, unknown>
+  server.readOnly = readOnly
   useStore.setState({ connections: [{ ...connection, readOnly }], tabs: [], live: {}, activeTabId: null })
   store().newTab(connection.id)
   return tab().id
@@ -199,6 +212,28 @@ describe('manual commit mode', () => {
     await store().setCommitMode(id, true)
     expect(tab().autocommit).toBe(true)
     expect(api.sessions.transaction).not.toHaveBeenCalled()
+  })
+
+  it('leaves manual mode when the connection is made read-only, which offers no way out of it', async () => {
+    const id = openTab()
+    await store().setCommitMode(id, true)
+    await store().run(id, ['UPDATE people SET name = 1'])
+    await vi.waitFor(() => expect(store().live[connection.id]?.status).toBe('connected'))
+    const { hasPassword: _hasPassword, ...input } = connection
+    await store().saveConnection({ ...input, readOnly: true })
+    expect(tab()).toMatchObject({ sessionId: null, transaction: false, autocommit: true })
+    await store().run(id, ['SELECT 1'])
+    expect(steps()).toEqual(['manual'])
+  })
+
+  it('opens a session committing by itself for a tab left in manual mode on a connection now read-only', async () => {
+    const id = openTab()
+    await store().setCommitMode(id, true)
+    // Made read-only some way that did not reset the tab.
+    useStore.setState({ connections: [{ ...connection, readOnly: true }] })
+    await store().run(id, ['SELECT 1'])
+    expect(api.sessions.transaction).not.toHaveBeenCalled()
+    expect(tab().autocommit).toBe(true)
   })
 })
 

@@ -744,7 +744,9 @@ export const useStore = create<State>()((set, get) => {
       return null
     }
     // A tab in manual commit mode keeps it on every session it opens. A session that cannot be put in it is
-    // not used: what the tab runs would be committed as it runs.
+    // not used: what the tab runs would be committed as it runs. A read-only connection has nothing to commit,
+    // and offers no way back out of manual mode, so a tab on one that has become read-only commits by itself.
+    if (tabById(id)?.autocommit === false && readOnlyTab(id)) patchTab(id, { autocommit: true })
     if (tabById(id)?.autocommit === false) {
       const manual = await api.sessions
         .transaction(info.sessionId, 'manual')
@@ -1057,6 +1059,15 @@ export const useStore = create<State>()((set, get) => {
       // whether they are read-only: the next session each tab opens is opened as the connection now says.
       const reconnect = before !== undefined && reconnects(before, input)
       if (reconnect) await get().disconnect(saved.id)
+      // Nothing is left to commit on a read-only connection, and no switch to leave manual mode with. The tabs'
+      // sessions were closed above, and the next ones commit each statement by themselves.
+      if (saved.readOnly && before?.readOnly === false) {
+        set((state) => ({
+          tabs: state.tabs.map((tab) =>
+            tab.connectionId === saved.id && !tab.autocommit ? { ...tab, autocommit: true } : tab,
+          ),
+        }))
+      }
       return saved
     },
 
