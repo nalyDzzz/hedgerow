@@ -329,7 +329,15 @@ export function guessType(values: (string | null)[]): string {
     return precision <= 65 && scale <= 30 ? `decimal(${Math.max(precision, 1)},${scale})` : textType(present)
   }
   if (numbers.every((value) => (INTEGER.test(value) || DECIMAL.test(value) || FLOAT.test(value)) && !leadingZero(value))) {
-    return 'double'
+    // A single exponent puts the whole column here, including plain integers and decimals.
+    // DOUBLE reliably keeps 15 significant digits. Keep the text if it could round a value or lose it to underflow.
+    const fits = numbers.every((value) => {
+      const significant = value.split(/[eE]/, 1)[0].replace(/[+.-]/g, '').replace(/^0+/, '')
+      if (significant === '') return true
+      const magnitude = Math.abs(Number(value))
+      return significant.length <= 15 && Number.isFinite(magnitude) && magnitude >= 2.2250738585072014e-308
+    })
+    return fits ? 'double' : textType(present)
   }
 
   const fraction = (pattern: RegExp) => largest(present, (value) => pattern.exec(value)?.[1]?.length ?? 0, 0)
