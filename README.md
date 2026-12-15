@@ -77,6 +77,12 @@ be added without touching the UI.
   writes it as CSV, a Markdown table, JSON, `INSERT` statements or a `WHERE` clause that finds the same
   rows. The SQL reads the same however the session that runs it treats a backslash, and the start of a
   binary value that was not loaded whole is never passed off as the whole value
+- Export a result to a file with **Export** above the grid: CSV, JSON, a Markdown table or `INSERT`
+  statements, written exactly as **Copy as** writes them, with every column in the order of the result. In CSV
+  a NULL is an empty field and empty text is `""`. In JSON a decimal or a large integer is a number with every
+  digit, and a JSON column's document is part of the file instead of a string. The file has the rows that were
+  loaded, and before you choose where to save it Hedgerow says what it leaves out: rows past the row limit or
+  on other pages, the rest of a binary value longer than was loaded, and changes not saved
 - The count, sum, average, lowest and highest of the selected cells, in the bar above the grid. Decimals and
   large integers are added up digit by digit, so the sum is exact to the last place. NULLs and values that
   are not numbers are counted apart, and a click on a figure copies it. Only the rows that were loaded are
@@ -228,7 +234,8 @@ Planned, roughly in this order:
 
 - PostgreSQL ([#3](https://github.com/nalyDzzz/hedgerow/issues/3)) and SQLite
   ([#4](https://github.com/nalyDzzz/hedgerow/issues/4)) drivers
-- Export results to CSV and JSON ([#5](https://github.com/nalyDzzz/hedgerow/issues/5))
+- Export every row of a result, not only the rows that were loaded
+  ([#72](https://github.com/nalyDzzz/hedgerow/issues/72))
 - Connections through an SSH tunnel ([#6](https://github.com/nalyDzzz/hedgerow/issues/6))
 - Signed installers ([#7](https://github.com/nalyDzzz/hedgerow/issues/7)), and with them installing an
   update without leaving the app on macOS ([#28](https://github.com/nalyDzzz/hedgerow/issues/28))
@@ -264,7 +271,7 @@ The app is [Electron](https://www.electronjs.org) with TypeScript throughout.
 | --- | --- |
 | `src/shared` | Types shared by every process: the driver contract and the API the UI calls |
 | `src/drivers` | One folder per database. Plain Node code, no Electron |
-| `src/main` | The main process: window, saved connections, tabs and history, and the bridge to the drivers |
+| `src/main` | The main process: window, saved connections, tabs and history, the files you save, and the bridge to the drivers |
 | `src/preload` | Exposes the API to the UI as `window.api` |
 | `src/renderer` | The UI: React, Tailwind, CodeMirror, TanStack Table |
 | `build` | The icon artwork (`icon.svg`, and `icon-small.svg` for tiny sizes) and the icon files made from it |
