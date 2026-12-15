@@ -51,6 +51,11 @@ be added without touching the UI.
   `WHERE`, or with one that holds for every row such as `WHERE 1`, and a `TRUNCATE` typed by hand. It names
   the table, and Cancel has the focus. Run all asks once, about each statement it would stop at, and then
   runs all of them or none. A `WHERE` in a comment or a string does not count
+- Parameters in a query, written `${name}`. Before it runs, a window asks for a value for each and shows the
+  statement that will run. A value goes in as text, quoted for you, as a number, or as SQL, such as `NOW()`.
+  The values a tab last ran with are offered again, so another id is one value and Enter, and the editor keeps
+  the parameters. Run all asks once for the batch. A `${...}` in a string, a quoted name or a comment is left
+  as it is
 - A mark on a tab that has a transaction open, and a question before closing it rolls the transaction back
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
 - Pages for a result longer than the row limit: step to the next page or back, or count the rows and go to
@@ -247,7 +252,8 @@ Return anything that would lose precision as a string.
 
 A driver also writes every statement the app generates, because each database quotes names and values its
 own way, and it decides which results can be edited. It reads the statements a person runs before they are
-sent, too, to say which would change every row of a table. `src/drivers/mysql/sql.ts` is where MySQL's statements
+sent, too, to say which would change every row of a table, and to find their parameters and write values in
+for them. `src/drivers/mysql/sql.ts` is where MySQL's statements
 for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and writes the
 statements that change one. Plans are the driver's too: `src/drivers/mysql/explain.ts` reads MySQL's answer
 to `EXPLAIN` into the small plan type the UI shows, so the UI never reads a database's own format.

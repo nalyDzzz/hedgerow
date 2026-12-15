@@ -5,7 +5,7 @@
  * Nothing is sent until every check has let the statements through.
  */
 import { create } from 'zustand'
-import type { DriverId, EveryRowChange } from '@shared/driver'
+import type { DriverId, EveryRowChange, ParameterValue } from '@shared/driver'
 
 /** A statement that would change every row of a table, as the driver found it. */
 export interface EveryRowStatement {
@@ -15,17 +15,37 @@ export interface EveryRowStatement {
   change: EveryRowChange
 }
 
-/** A question asked before statements run. The dialog for its kind answers it. */
-export type RunQuestion = {
-  kind: 'every-row'
+/** The values for the parameters of statements, as they will be written in. */
+export interface ParametersQuestion {
+  kind: 'parameters'
   /** The name of the connection the statements would run on. */
   connection: string
   /** The database the tab is in. */
   database: string | null
-  /** How many statements were to run. */
-  total: number
-  statements: EveryRowStatement[]
+  driver: DriverId
+  /** How the session that runs them reads a backslash in a string. The values are written for it. */
+  backslashEscapes: boolean
+  /** The statements as they were written, with their parameters. */
+  statements: string[]
+  /** The names of the parameters, each once, in the order they first appear. */
+  names: string[]
+  /** The values the tab last ran parameters with, by name. */
+  values: Record<string, ParameterValue>
 }
+
+/** A question asked before statements run. The dialog for its kind answers it. */
+export type RunQuestion =
+  | ParametersQuestion
+  | {
+      kind: 'every-row'
+      /** The name of the connection the statements would run on. */
+      connection: string
+      /** The database the tab is in. */
+      database: string | null
+      /** How many statements were to run. */
+      total: number
+      statements: EveryRowStatement[]
+    }
 
 /** The question that is open, if one is. */
 export const useRunQuestion = create<{ question: RunQuestion | null }>(() => ({ question: null }))
@@ -55,6 +75,23 @@ export function answerEveryRow(run: boolean): void {
   settle(run ? true : null)
 }
 
+/** The answer to the question about parameters: the values given, and the statements they make. */
+export interface FilledParameters {
+  values: Record<string, ParameterValue>
+  /** The statements with the values written in, as they were shown. These are the ones that run. */
+  statements: string[]
+}
+
+/** Answers the question about parameters, or with null runs nothing. */
+export function answerParameters(answer: FilledParameters | null): void {
+  settle(answer)
+}
+
+/** The statements a question's parameters make with these values, written by the driver. Rejects when a value cannot be written. */
+export function fillIn(question: ParametersQuestion, values: Record<string, ParameterValue>): Promise<string[]> {
+  return window.api.drivers.fillParameters(question.driver, question.statements, values, question.backslashEscapes)
+}
+
 /** What a check is given: the statements as the checks before it left them, and where they would run. */
 export interface PendingRun {
   tabId: string
@@ -63,10 +100,39 @@ export interface PendingRun {
   connection: string
   database: string | null
   statements: string[]
+  /** How the session that runs them reads a backslash in a string. */
+  backslashEscapes: boolean
+  /** The values the tab last ran parameters with, by name. */
+  parameters: Record<string, ParameterValue>
+  /** Keeps values given for parameters, for the tab's next run. */
+  remember(values: Record<string, ParameterValue>): void
 }
 
 /** One check before running. Gives the statements to hand on, or null to run nothing. */
 type Check = (run: PendingRun) => Promise<string[] | null>
+
+/**
+ * Asks for the values of the parameters the statements have, such as
+ * `${customer}`, and writes them in. A batch is asked about once, and a name
+ * used twice has one value. The statements in the editor keep their parameters.
+ */
+const fillInParameters: Check = async (run) => {
+  const names = await window.api.drivers.findParameters(run.driver, run.statements, run.backslashEscapes)
+  if (names.length === 0) return run.statements
+  const answer = await ask<FilledParameters>({
+    kind: 'parameters',
+    connection: run.connection,
+    database: run.database,
+    driver: run.driver,
+    backslashEscapes: run.backslashEscapes,
+    statements: run.statements,
+    names,
+    values: run.parameters,
+  })
+  if (!answer) return null
+  run.remember(answer.values)
+  return answer.statements
+}
 
 /** Asks before statements that would change every row of a table. A batch is asked about once, for all of them. */
 const askAboutEveryRow: Check = async (run) => {
@@ -91,7 +157,7 @@ const askAboutEveryRow: Check = async (run) => {
  * handed on, so one that reads the statements, as the question about every row
  * does, comes after any that changes them.
  */
-const CHECKS: Check[] = [askAboutEveryRow]
+const CHECKS: Check[] = [fillInParameters, askAboutEveryRow]
 
 /** Tabs whose statements are being checked. */
 const checking = new Set<string>()

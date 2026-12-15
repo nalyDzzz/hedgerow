@@ -6,6 +6,7 @@ import type {
   ProgramRef,
   ExplainOptions,
   ExplainedResult,
+  ParameterValue,
   RowChange,
   RowsResult,
   SaveResult,
@@ -153,6 +154,11 @@ export interface Tab {
   activeResult: number
   selected: CellRef | null
   rowLimit: number
+  /**
+   * The values the tab last ran parameters such as `${customer}` with, by name,
+   * offered again the next time. They are kept here and never written into `sql`.
+   */
+  parameters: Record<string, ParameterValue>
 }
 
 export interface SortedBy {
@@ -678,6 +684,9 @@ export const useStore = create<State>()((set, get) => {
         connection: connection.name,
         database: tab.database,
         statements,
+        backslashEscapes: readsBackslashAsEscape(tab.id),
+        parameters: tab.parameters,
+        remember: (values) => patchTab(tab.id, (latest) => ({ parameters: { ...latest.parameters, ...values } })),
       })
       if (!ready) return null
       const copy = [...ready]
@@ -740,6 +749,7 @@ export const useStore = create<State>()((set, get) => {
       activeResult: 0,
       selected: null,
       rowLimit: 1000,
+      parameters: {},
     }
   }
 

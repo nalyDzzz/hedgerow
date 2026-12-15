@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { StatementCheck } from '@shared/driver'
-import { answerEveryRow, checkBeforeRunning, useRunQuestion, type PendingRun } from './before-run'
+import type { ParameterValue, StatementCheck } from '@shared/driver'
+import {
+  answerEveryRow,
+  answerParameters,
+  checkBeforeRunning,
+  useRunQuestion,
+  type PendingRun,
+  type RunQuestion,
+} from './before-run'
 
 /** Stands in for the driver: a statement that starts with DELETE changes every row of `t`. */
 const checkStatements = vi.fn(async (_driver: string, statements: string[]): Promise<StatementCheck[]> =>
@@ -9,20 +16,44 @@ const checkStatements = vi.fn(async (_driver: string, statements: string[]): Pro
   ),
 )
 
-Object.assign(globalThis, { window: { api: { drivers: { checkStatements } } } })
+/** Stands in for the driver's parameters: ${name} anywhere, filled in with the value's text as it is. */
+const findParameters = vi.fn(async (_driver: string, statements: string[]) => [
+  ...new Set(statements.flatMap((sql) => [...sql.matchAll(/\$\{(\w+)\}/g)].map((found) => found[1]))),
+])
+const fillParameters = vi.fn(async (_driver: string, statements: string[], values: Record<string, ParameterValue>) =>
+  statements.map((sql) => sql.replace(/\$\{(\w+)\}/g, (_, name: string) => values[name].text)),
+)
 
-function pending(statements: string[], tabId = 'tab'): PendingRun {
-  return { tabId, driver: 'mysql', connection: 'Local', database: 'shop', statements }
+Object.assign(globalThis, { window: { api: { drivers: { checkStatements, findParameters, fillParameters } } } })
+
+const remember = vi.fn()
+
+function pending(statements: string[], tabId = 'tab', parameters: Record<string, ParameterValue> = {}): PendingRun {
+  return {
+    tabId,
+    driver: 'mysql',
+    connection: 'Local',
+    database: 'shop',
+    statements,
+    backslashEscapes: true,
+    parameters,
+    remember,
+  }
 }
 
-/** Waits for the question to be asked, and gives it. */
-async function asked() {
-  await vi.waitFor(() => expect(useRunQuestion.getState().question).not.toBeNull())
-  return useRunQuestion.getState().question!
+/** Waits for a question of a kind to be asked, and gives it. */
+function asked<Kind extends RunQuestion['kind']>(kind: Kind): Promise<Extract<RunQuestion, { kind: Kind }>> {
+  return vi.waitFor(() => {
+    const question = useRunQuestion.getState().question
+    if (question?.kind !== kind) throw new Error(`No question about ${kind} yet`)
+    return question as Extract<RunQuestion, { kind: Kind }>
+  })
 }
 
 beforeEach(() => {
   checkStatements.mockClear()
+  findParameters.mockClear()
+  remember.mockClear()
 })
 
 describe('the checks before statements run', () => {
@@ -35,7 +66,7 @@ describe('the checks before statements run', () => {
   it('ask once for a batch, about only the statements that change every row, and run all of it on yes', async () => {
     const statements = ['SELECT 1', 'DELETE FROM t', 'SELECT 2', 'DELETE FROM t']
     const running = checkBeforeRunning(pending(statements))
-    const question = await asked()
+    const question = await asked('every-row')
     expect(question).toMatchObject({ kind: 'every-row', connection: 'Local', database: 'shop', total: 4 })
     expect(question.statements.map(({ index, sql }) => [index, sql])).toEqual([
       [1, 'DELETE FROM t'],
@@ -49,21 +80,21 @@ describe('the checks before statements run', () => {
 
   it('run none of it on no', async () => {
     const running = checkBeforeRunning(pending(['SELECT 1', 'DELETE FROM t']))
-    await asked()
+    await asked('every-row')
     answerEveryRow(false)
     await expect(running).resolves.toBeNull()
   })
 
   it('do not start again for a tab whose statements are being asked about', async () => {
     const first = checkBeforeRunning(pending(['DELETE FROM t']))
-    await asked()
+    await asked('every-row')
     await expect(checkBeforeRunning(pending(['DELETE FROM t']))).resolves.toBeNull()
     expect(checkStatements).toHaveBeenCalledTimes(1)
     answerEveryRow(true)
     await expect(first).resolves.toEqual(['DELETE FROM t'])
     // Once answered, the tab can run again.
     const again = checkBeforeRunning(pending(['DELETE FROM t']))
-    await asked()
+    await asked('every-row')
     answerEveryRow(false)
     await expect(again).resolves.toBeNull()
   })
@@ -74,5 +105,47 @@ describe('the checks before statements run', () => {
     expect(useRunQuestion.getState().question).toBeNull()
     // And the tab is not left waiting for it.
     await expect(checkBeforeRunning(pending(['SELECT 1']))).resolves.toEqual(['SELECT 1'])
+  })
+})
+
+describe('parameters before statements run', () => {
+  const value = (text: string): ParameterValue => ({ text, kind: 'number' })
+
+  it('are asked for once for a batch, offering the values the tab last used, and their statements run', async () => {
+    const statements = ['SELECT * FROM t WHERE a = ${a}', 'SELECT * FROM u WHERE a = ${a} AND b = ${b}']
+    const running = checkBeforeRunning(pending(statements, 'tab', { a: value('1'), other: value('9') }))
+    const question = await asked('parameters')
+    expect(question).toMatchObject({ kind: 'parameters', names: ['a', 'b'], statements, backslashEscapes: true })
+    expect(question.values.a).toEqual(value('1'))
+    const values = { a: value('2'), b: value('3') }
+    answerParameters({ values, statements: ['SELECT * FROM t WHERE a = 2', 'SELECT * FROM u WHERE a = 2 AND b = 3'] })
+    await expect(running).resolves.toEqual(['SELECT * FROM t WHERE a = 2', 'SELECT * FROM u WHERE a = 2 AND b = 3'])
+    expect(remember).toHaveBeenCalledWith(values)
+  })
+
+  it('are filled in before the question about every row, which reads the statement that will be sent', async () => {
+    const running = checkBeforeRunning(pending(['${verb} FROM t']))
+    await asked('parameters')
+    answerParameters({ values: { verb: { text: 'DELETE', kind: 'sql' } }, statements: ['DELETE FROM t'] })
+    const question = await asked('every-row')
+    expect(question.statements[0].sql).toBe('DELETE FROM t')
+    expect(checkStatements).toHaveBeenCalledWith('mysql', ['DELETE FROM t'])
+    answerEveryRow(false)
+    await expect(running).resolves.toBeNull()
+  })
+
+  it('run nothing, and remember nothing, when the question is cancelled', async () => {
+    const running = checkBeforeRunning(pending(['DELETE FROM t WHERE id = ${id}']))
+    await asked('parameters')
+    answerParameters(null)
+    await expect(running).resolves.toBeNull()
+    expect(remember).not.toHaveBeenCalled()
+    expect(checkStatements).not.toHaveBeenCalled()
+  })
+
+  it('are not asked for when there are none', async () => {
+    await expect(checkBeforeRunning(pending(['SELECT 1']))).resolves.toEqual(['SELECT 1'])
+    expect(findParameters).toHaveBeenCalledTimes(1)
+    expect(useRunQuestion.getState().question).toBeNull()
   })
 })
