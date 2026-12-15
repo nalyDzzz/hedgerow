@@ -326,11 +326,26 @@ function relationsOf(table: TableRef, keys: ForeignKeyInfo[]): { from: Side; to:
   return found
 }
 
-/** The condition that two sides of a foreign key are the same row, each column named with its table's qualifier. */
+/** The condition that two sides of a foreign key are the same row, each column after what names its table, as written. */
 function condition(to: Side, toName: string, from: Side, fromName: string, and: string): string {
   return to.columns
-    .map((column, index) => `${sqlName(toName)}.${sqlName(column)} = ${sqlName(fromName)}.${sqlName(from.columns[index])}`)
+    .map((column, index) => `${toName}.${sqlName(column)} = ${fromName}.${sqlName(from.columns[index])}`)
     .join(` ${and} `)
+}
+
+/** The name a table goes by in the statement: its alias, or else its own name. */
+const nameIn = (use: TableUse) => use.alias ?? use.table
+
+/**
+ * What a column of a table the statement names is written after: its alias, or
+ * its name, with its database when another table of the statement goes by the
+ * same name.
+ */
+function qualifierOf(use: TableUse, uses: TableUse[], schema: CompletionSchema): string {
+  if (use.alias !== undefined) return sqlName(use.alias)
+  const ref = refOf(use, schema)
+  const clash = uses.some((other) => other !== use && same(nameIn(other), use.table))
+  return clash && ref ? `${sqlName(ref.database)}.${sqlName(ref.table)}` : sqlName(use.table!)
 }
 
 /** Writes a keyword in the case the statement writes them in. */
@@ -365,18 +380,19 @@ function joins(reading: Reading, schema: CompletionSchema): StatementCompletion[
   uses.forEach((use, position) => {
     const ref = refOf(use, schema)
     if (!ref) return
-    const qualifier = use.alias ?? use.table!
+    const qualifier = qualifierOf(use, uses, schema)
     for (const { from, to, key, outward } of relationsOf(ref, keys)) {
       const named = uses.some((other) => {
         const otherRef = refOf(other, schema)
         return otherRef && same(otherRef.database, to.table.database) && same(otherRef.table, to.table.table)
       })
-      // A table joined to itself needs another name, and so does one the statement names already.
-      const alias = aliased || named ? aliasFor(to.table.table, taken) : undefined
+      // A table joined to itself needs another name, and so does one whose name another table goes by.
+      const clash = uses.some((other) => same(nameIn(other), to.table.table))
+      const alias = aliased || named || clash ? aliasFor(to.table.table, taken) : undefined
       const table =
         (same(to.table.database, schema.database) ? '' : `${sqlName(to.table.database)}.`) + sqlName(to.table.table)
       const on = cased('ON', joinWord)
-      const label = `${table}${alias ? ` ${alias}` : ''} ${on} ${condition(to, alias ?? to.table.table, from, qualifier, cased('AND', joinWord))}`
+      const label = `${table}${alias ? ` ${alias}` : ''} ${on} ${condition(to, sqlName(alias ?? to.table.table), from, qualifier, cased('AND', joinWord))}`
       if (seen.has(label)) continue
       seen.add(label)
       options.push({
@@ -408,7 +424,13 @@ function conditions(reading: Reading, schema: CompletionSchema): StatementComple
       if (!same(to.table.database, ref.database) || !same(to.table.table, ref.table)) continue
       options.push({
         kind: 'condition',
-        label: condition(from, joined.alias ?? joined.table!, to, use.alias ?? use.table!, cased('AND', reading.tokens[onAt])),
+        label: condition(
+          from,
+          qualifierOf(joined, uses, schema),
+          to,
+          qualifierOf(use, uses, schema),
+          cased('AND', reading.tokens[onAt]),
+        ),
         detail: key.name,
         boost: Math.min(99, 60 + (outward ? 20 : 0) + Math.min(position, 19)),
       })
@@ -483,7 +505,7 @@ function grouping(sql: string, reading: Reading): StatementCompletion[] {
   const needed = shown.filter(({ expression, alias }) => {
     if (aggregates(expression) || expression.some((token) => isWord(token, 'OVER'))) return false
     // A star cannot be grouped by, and a value that stays the same needs no grouping.
-    if (expression.some((token) => isSymbol(token, '*'))) return false
+    if (isSymbol(expression.at(-1), '*') && (expression.length === 1 || isSymbol(expression.at(-2), '.'))) return false
     if (expression.every((token) => token.kind === 'string' || token.kind === 'number' || isWord(token, 'NULL', 'TRUE', 'FALSE'))) return false
     return !groupedText.has(normal(expression)) && !(alias !== undefined && groupedText.has(alias.toLowerCase()))
   })

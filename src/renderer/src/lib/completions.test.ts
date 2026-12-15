@@ -31,7 +31,10 @@ const SHOP: CompletionSchema = {
     },
     billing: {
       tables: [],
-      foreignKeys: [key('invoice_order', 'invoices', ['order_id'], 'shop.orders', ['id'], 'billing')],
+      foreignKeys: [
+        key('invoice_order', 'invoices', ['order_id'], 'shop.orders', ['id'], 'billing'),
+        key('billed_order', 'orders', ['shop_order_id'], 'shop.orders', ['id'], 'billing'),
+      ],
     },
   },
 }
@@ -49,6 +52,7 @@ describe('completing a join', () => {
       'customers c ON c.id = o.customer_id',
       'order_items oi ON oi.order_id = o.id',
       'billing.invoices i ON i.order_id = o.id',
+      'billing.orders o2 ON o2.shop_order_id = o.id',
     ])
   })
 
@@ -69,6 +73,7 @@ describe('completing a join', () => {
       '`order` o2 ON o2.customer_id = c.id',
       'order_items oi ON oi.order_id = o.id',
       'billing.invoices i ON i.order_id = o.id',
+      'billing.orders o2 ON o2.shop_order_id = o.id',
       // Named already, so under another alias.
       'customers c2 ON c2.id = o.customer_id',
       'orders o2 ON o2.customer_id = c.id',
@@ -77,6 +82,7 @@ describe('completing a join', () => {
       'order',
       'order_items_order_fk',
       'invoice_order',
+      'billed_order',
       'orders_customer_fk',
       'orders_customer_fk',
     ])
@@ -116,6 +122,13 @@ describe('completing a join', () => {
 
   it('reads only the statement the cursor is in', () => {
     expect(labels('SELECT * FROM customers c;\nSELECT * FROM products p JOIN ')).toEqual(['order_items oi ON oi.product_id = p.id'])
+  })
+
+  it('tells apart tables of two databases that have the same name', () => {
+    expect(labels('SELECT * FROM orders JOIN ')).toContain('billing.orders o ON o.shop_order_id = orders.id')
+    expect(labels('SELECT * FROM orders JOIN billing.orders ON ')).toEqual([
+      'billing.orders.shop_order_id = shop.orders.id',
+    ])
   })
 
   it('takes no alias another table of the statement has', () => {
@@ -172,6 +185,14 @@ describe('completing GROUP BY', () => {
     expect(labels('SELECT status, total FROM orders GROUP BY ')).toBeUndefined()
     expect(labels('SELECT status, COUNT(*) FROM orders GROUP BY status ORDER BY ')).toBeUndefined()
     expect(labels('SELECT status, COUNT(*) FROM orders GROUP BY status HAVING COUNT(*) > 1 AND x IN (1, ')).toBeUndefined()
+  })
+
+  it('takes a product for what it is, not for a star', () => {
+    expect(labels('SELECT price * quantity, country, SUM(tax) FROM items GROUP BY ')).toEqual([
+      'price * quantity, country',
+      'price * quantity',
+      'country',
+    ])
   })
 
   it('leaves out stars, values that never change and window functions', () => {
