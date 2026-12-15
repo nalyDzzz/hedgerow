@@ -39,7 +39,7 @@ export interface SchemaState extends DatabaseInfo {
 }
 
 /** What the tree shows of a database before it has been read. */
-const NOTHING_READ: DatabaseInfo = { tables: [], programs: [] }
+const NOTHING_READ: DatabaseInfo = { tables: [], programs: [], foreignKeys: [] }
 
 /** A saved connection that is open right now. */
 export interface LiveConnection {

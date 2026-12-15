@@ -578,6 +578,22 @@ export interface EventInfo {
 export type ProgramInfo = RoutineInfo | TriggerInfo | EventInfo
 
 /**
+ * A foreign key: columns of one table whose values point at a row of another
+ * table, or of the same one. A key of several columns is one key.
+ */
+export interface ForeignKeyInfo {
+  name: string
+  /** The table that holds the key, whose rows point. */
+  table: TableRef
+  /** Its columns, in the order of the key. */
+  columns: string[]
+  /** The table pointed at, and its columns in the order of `columns`. */
+  references: TableRef & { columns: string[] }
+  onDelete: ReferenceAction
+  onUpdate: ReferenceAction
+}
+
+/**
  * What a database holds, as the schema tree and autocomplete show it. Each kind
  * of thing has a list of its own, so that more kinds can be added beside them.
  */
@@ -586,6 +602,12 @@ export interface DatabaseInfo {
   tables: TableInfo[]
   /** Its procedures, functions, triggers and events, by name. Empty for a database that keeps none. */
   programs: ProgramInfo[]
+  /**
+   * The foreign keys its tables hold, by table and name. One may point at a
+   * table of another database. Those of other databases that point here are
+   * listed with the database that holds them.
+   */
+  foreignKeys: ForeignKeyInfo[]
 }
 
 /**

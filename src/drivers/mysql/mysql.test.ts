@@ -411,6 +411,115 @@ describe.skipIf(!port)('mysql driver', () => {
     expect((await session.describeDatabase(DB)).tables).toHaveLength(2)
   })
 
+  describe('foreign keys', () => {
+    const KEYS = 'hedgerow_driver_keys'
+    const ELSEWHERE = 'hedgerow_driver_keys_elsewhere'
+
+    async function run(sql: string) {
+      const result = await session.execute(sql, options)
+      expect(result, sql).not.toMatchObject({ kind: 'error' })
+    }
+
+    beforeAll(async () => {
+      for (const name of [ELSEWHERE, KEYS]) await run(`DROP DATABASE IF EXISTS ${name}`)
+      await run(`CREATE DATABASE ${KEYS}`)
+      await run(`CREATE DATABASE ${ELSEWHERE}`)
+      await run(`CREATE TABLE ${KEYS}.customers (id INT UNSIGNED PRIMARY KEY)`)
+      await run(
+        `CREATE TABLE ${KEYS}.warehouses (region CHAR(2), code SMALLINT, PRIMARY KEY (region, code))`,
+      )
+      // Two columns that make one key, written in another order than the table has them.
+      await run(
+        `CREATE TABLE ${KEYS}.\`stock items\` (
+           id INT PRIMARY KEY,
+           code SMALLINT,
+           region CHAR(2),
+           customer_id INT UNSIGNED,
+           parent_id INT,
+           CONSTRAINT stock_warehouse FOREIGN KEY (region, code) REFERENCES warehouses (region, code)
+             ON DELETE CASCADE ON UPDATE SET NULL,
+           CONSTRAINT stock_customer FOREIGN KEY (customer_id) REFERENCES customers (id),
+           CONSTRAINT stock_parent FOREIGN KEY (parent_id) REFERENCES \`stock items\` (id)
+         )`,
+      )
+      // A table of another database that points at this one, and one of this one that points there.
+      await run(
+        `CREATE TABLE ${ELSEWHERE}.invoices (
+           id INT PRIMARY KEY,
+           customer_id INT UNSIGNED,
+           CONSTRAINT invoice_customer FOREIGN KEY (customer_id) REFERENCES ${KEYS}.customers (id)
+         )`,
+      )
+      await run(`CREATE TABLE ${ELSEWHERE}.lonely (id INT PRIMARY KEY)`)
+      await run(`CREATE TABLE ${KEYS}.notes (id INT PRIMARY KEY, invoice_id INT,
+                  CONSTRAINT note_invoice FOREIGN KEY (invoice_id) REFERENCES ${ELSEWHERE}.invoices (id))`)
+    })
+
+    afterAll(async () => {
+      for (const name of [ELSEWHERE, KEYS]) await session.execute(`DROP DATABASE IF EXISTS ${name}`, options)
+      await session.setDatabase(DB)
+    })
+
+    it('lists each key its tables hold once, with its columns in order', async () => {
+      const { foreignKeys } = await session.describeDatabase(KEYS)
+      const here = (table: string) => ({ database: KEYS, table })
+      expect(foreignKeys).toEqual([
+        {
+          name: 'note_invoice',
+          table: here('notes'),
+          columns: ['invoice_id'],
+          references: { database: ELSEWHERE, table: 'invoices', columns: ['id'] },
+          onDelete: 'NO ACTION',
+          onUpdate: 'NO ACTION',
+        },
+        {
+          name: 'stock_customer',
+          table: here('stock items'),
+          columns: ['customer_id'],
+          references: { ...here('customers'), columns: ['id'] },
+          onDelete: 'NO ACTION',
+          onUpdate: 'NO ACTION',
+        },
+        {
+          name: 'stock_parent',
+          table: here('stock items'),
+          columns: ['parent_id'],
+          references: { ...here('stock items'), columns: ['id'] },
+          onDelete: 'NO ACTION',
+          onUpdate: 'NO ACTION',
+        },
+        {
+          name: 'stock_warehouse',
+          table: here('stock items'),
+          columns: ['region', 'code'],
+          references: { ...here('warehouses'), columns: ['region', 'code'] },
+          onDelete: 'CASCADE',
+          onUpdate: 'SET NULL',
+        },
+      ])
+    })
+
+    it('lists the keys there are now, and none for a database without any', async () => {
+      await run(`DROP TABLE ${KEYS}.notes`)
+      expect((await session.describeDatabase(KEYS)).foreignKeys.map((key) => key.name)).toEqual([
+        'stock_customer',
+        'stock_parent',
+        'stock_warehouse',
+      ])
+      expect((await session.describeDatabase(ELSEWHERE)).foreignKeys).toEqual([
+        {
+          name: 'invoice_customer',
+          table: { database: ELSEWHERE, table: 'invoices' },
+          columns: ['customer_id'],
+          references: { database: KEYS, table: 'customers', columns: ['id'] },
+          onDelete: 'NO ACTION',
+          onUpdate: 'NO ACTION',
+        },
+      ])
+      expect((await session.describeDatabase(DB)).foreignKeys).toEqual([])
+    })
+  })
+
   it('tracks the selected database across USE', async () => {
     const result = await session.execute('USE information_schema', options)
     expect(result.database).toBe('information_schema')
