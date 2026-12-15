@@ -56,6 +56,7 @@ const connection: SavedConnection = {
   hue: 150,
   hasPassword: false,
   keepHistory: true,
+  readOnly: false,
 }
 
 const WRITTEN = 'SELECT * FROM shop.orders WHERE customer_id = ${customer}'
