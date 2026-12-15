@@ -42,6 +42,11 @@ be added without touching the UI.
   A statement run again moves to the top instead of being listed twice. Each connection keeps its newest 5,000
   statements, the history can be cleared, and a connection can be set to keep none. What you type or edit and
   run is recorded; opening a table's rows from the tree is not
+- Explain a statement: how MySQL will run it, as a tree of steps with the table and index each one reads, the
+  rows and cost it expects, and a warning on a full table scan, a join without an index, a filesort or a
+  temporary table. Explain Analyze (MySQL 8.0.18 and later) runs the statement and shows how each step really
+  went beside what was expected, and asks first when the statement does more than read. The plan goes beside
+  the results instead of replacing them, and MySQL's own answer is a click away
 - A mark on a tab that has a transaction open, and a question before closing it rolls the transaction back
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
 - Pages for a result longer than the row limit: step to the next page or back, or count the rows and go to
@@ -239,7 +244,8 @@ Return anything that would lose precision as a string.
 A driver also writes every statement the app generates, because each database quotes names and values its
 own way, and it decides which results can be edited. `src/drivers/mysql/sql.ts` is where MySQL's statements
 for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and writes the
-statements that change one.
+statements that change one. Plans are the driver's too: `src/drivers/mysql/explain.ts` reads MySQL's answer
+to `EXPLAIN` into the small plan type the UI shows, so the UI never reads a database's own format.
 
 ## License
 
