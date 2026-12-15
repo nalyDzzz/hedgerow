@@ -980,6 +980,8 @@ describe('a statement that carries a password', () => {
     expect(carriesPassword("UPDATE users SET password = 'secret' WHERE id = 1")).toBe(true)
     expect(carriesPassword("UPDATE users SET `Password` = 'secret' WHERE id = 1")).toBe(true)
     expect(carriesPassword("INSERT INTO users (name, user_password) VALUES ('a', 'secret')")).toBe(true)
+    expect(carriesPassword("UPDATE users SET `用户_password` = 'secret' WHERE id = 1")).toBe(true)
+    expect(carriesPassword("UPDATE users SET clé_password = 'secret' WHERE id = 1")).toBe(true)
   })
 
   it('is found in a /*! comment, which the server runs, and whichever way a backslash is read', () => {
