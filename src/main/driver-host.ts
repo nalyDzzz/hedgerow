@@ -78,6 +78,7 @@ const handlers: Handlers = {
   changeView: (sessionId, view, change) => session(sessionId).changeView(view, change),
   planEdits: (sessionId, request) => session(sessionId).planEdits(request),
   applyEdits: (sessionId, statements) => session(sessionId).applyEdits(statements),
+  transaction: (sessionId, step) => session(sessionId).transaction(step),
   rowsAsSql: (sessionId, request) => session(sessionId).rowsAsSql(request),
   describeTable: (sessionId, table) => session(sessionId).describeTable(table),
   planSchemaChange: (sessionId, change) => session(sessionId).planSchemaChange(change),

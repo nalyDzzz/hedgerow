@@ -23,6 +23,7 @@ import type {
   TableRef,
   TableView,
   TlsMode,
+  TransactionStep,
   ViewChange,
 } from './driver'
 
@@ -205,6 +206,8 @@ export interface AppApi {
     planEdits(sessionId: string, request: EditRequest): Promise<string[]>
     /** Runs planned statements in one transaction that commits only if each changes exactly one row. */
     applyEdits(sessionId: string, statements: string[]): Promise<SaveResult>
+    /** Commits or rolls back the session's transaction, or sets whether it commits each statement by itself. */
+    transaction(sessionId: string, step: TransactionStep): Promise<StatementResult>
     /** Rows written out as SQL for a person to copy, by the driver. Nothing is run. */
     rowsAsSql(sessionId: string, request: RowsAsSql): Promise<string>
     /** A table's columns, indexes and foreign keys as it declares them. */
@@ -308,6 +311,7 @@ export const API_CHANNELS = [
   'sessions:changeView',
   'sessions:planEdits',
   'sessions:applyEdits',
+  'sessions:transaction',
   'sessions:rowsAsSql',
   'sessions:describeTable',
   'sessions:planSchemaChange',

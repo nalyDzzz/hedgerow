@@ -450,6 +450,36 @@ describe.skipIf(!port)('mysql driver', () => {
     await other.close()
   })
 
+  it('commits, rolls back, and turns auto-commit off and on when asked', async () => {
+    const other = await mysqlDriver.connect({ ...params, database: DB })
+    const total = async () => Number(rows(await session.execute('SELECT SUM(n) FROM many', options)).rows[0][0])
+    const before = await total()
+    const added = 1000 * Number(rows(await session.execute('SELECT COUNT(*) FROM many', options)).rows[0][0])
+
+    expect(await other.transaction('manual')).toMatchObject({ kind: 'ok', autocommit: false, transaction: false })
+    await other.execute('UPDATE many SET n = n + 1000', options)
+    // Turning auto-commit on now would commit the update.
+    expect(await other.transaction('autocommit')).toMatchObject({
+      kind: 'error',
+      code: 'IN_TRANSACTION',
+      transaction: true,
+      autocommit: false,
+    })
+    expect(await total()).toBe(before)
+    expect(await other.transaction('rollback')).toMatchObject({ kind: 'ok', transaction: false, autocommit: false })
+    expect(await total()).toBe(before)
+
+    await other.execute('UPDATE many SET n = n + 1000', options)
+    expect(await other.transaction('commit')).toMatchObject({ kind: 'ok', transaction: false, autocommit: false })
+    expect(await total()).toBe(before + added)
+    await other.execute('UPDATE many SET n = n - 1000', options)
+    await other.transaction('commit')
+    expect(await total()).toBe(before)
+
+    expect(await other.transaction('autocommit')).toMatchObject({ kind: 'ok', autocommit: true, transaction: false })
+    await other.close()
+  })
+
   it('says how the session reads a backslash in a string, and follows a change of it', async () => {
     const other = await mysqlDriver.connect({ ...params, database: DB })
     const reads = async (sql: string) => (await other.execute(sql, options)).backslashEscapes

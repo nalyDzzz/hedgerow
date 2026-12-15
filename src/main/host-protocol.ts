@@ -23,6 +23,7 @@ import type {
   TableDesign,
   TableRef,
   TableView,
+  TransactionStep,
   ViewChange,
 } from '@shared/driver'
 
@@ -50,6 +51,7 @@ export interface HostMethods {
   changeView(sessionId: string, view: TableView, change: ViewChange): TableView
   planEdits(sessionId: string, request: EditRequest): string[]
   applyEdits(sessionId: string, statements: string[]): SaveResult
+  transaction(sessionId: string, step: TransactionStep): StatementResult
   rowsAsSql(sessionId: string, request: RowsAsSql): string
   describeTable(sessionId: string, table: TableRef): TableDesign
   planSchemaChange(sessionId: string, change: SchemaChange): SchemaPlan
