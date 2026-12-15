@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { KeptTab } from '@shared/api'
-import { lastQueryNumber, restorableTabs, snapshotTabs } from './kept-tabs'
+import { keptRowLimit, lastQueryNumber, restorableTabs, snapshotTabs } from './kept-tabs'
 
 function tab(id: string, connectionId = 'local'): KeptTab {
   return { id, connectionId, title: `Query ${id}`, database: 'shop', sql: `SELECT ${id}` }
@@ -12,6 +12,12 @@ describe('what is kept of the open tabs', () => {
   it('keeps what each tab was set to run, and none of what it holds', () => {
     const open = { ...tab('1'), sessionId: 's', results: [{}], running: true, transaction: true }
     expect(snapshotTabs([open, tab('2')], '2')).toEqual({ tabs: [tab('1'), tab('2')], activeTabId: '2' })
+  })
+
+  it('keeps the row limit, and none of the values given for parameters', () => {
+    const open = { ...tab('1'), rowLimit: 5000, parameters: { customer: { text: '7', kind: 'number' } } }
+    expect(snapshotTabs([open], '1')).toEqual({ tabs: [{ ...tab('1'), rowLimit: 5000 }], activeTabId: '1' })
+    expect(JSON.stringify(snapshotTabs([open], '1'))).not.toContain('customer')
   })
 
   it('names no tab as showing when none is', () => {
@@ -49,6 +55,19 @@ describe('which kept tabs come back', () => {
   it('brings a tab back once, even if it was kept twice', () => {
     const kept = { tabs: [tab('1'), tab('2'), { ...tab('1'), sql: 'SELECT again' }], activeTabId: '1' }
     expect(restorableTabs(kept, local)).toEqual({ tabs: [tab('1'), tab('2')], activeTabId: '1' })
+  })
+})
+
+describe('the row limit of a tab that comes back', () => {
+  const choices = [500, 1000, 5000]
+
+  it('is the one it was kept with', () => {
+    expect(keptRowLimit({ ...tab('1'), rowLimit: 5000 }, choices, 1000)).toBe(5000)
+  })
+
+  it('is the usual one for a tab kept before the row limit was, or with one that can no longer be chosen', () => {
+    expect(keptRowLimit(tab('1'), choices, 1000)).toBe(1000)
+    expect(keptRowLimit({ ...tab('1'), rowLimit: 2500 }, choices, 1000)).toBe(1000)
   })
 })
 

@@ -1,9 +1,19 @@
 import type { KeptTab, KeptTabs } from '@shared/api'
 
-/** The tabs that are open, as they are kept while the app is closed: what each was set to run, and nothing it holds. */
+/**
+ * The tabs that are open, as they are kept while the app is closed: what each was set to run, and nothing it
+ * holds. The values given for parameters are not kept either: nothing typed into that window is written to disk.
+ */
 export function snapshotTabs(tabs: readonly KeptTab[], activeTabId: string | null): KeptTabs {
   return {
-    tabs: tabs.map(({ id, connectionId, title, database, sql }) => ({ id, connectionId, title, database, sql })),
+    tabs: tabs.map(({ id, connectionId, title, database, sql, rowLimit }) => ({
+      id,
+      connectionId,
+      title,
+      database,
+      sql,
+      ...(rowLimit === undefined ? {} : { rowLimit }),
+    })),
     activeTabId: tabs.some((tab) => tab.id === activeTabId) ? activeTabId : null,
   }
 }
@@ -29,6 +39,11 @@ export function restorableTabs(kept: KeptTabs, connectionIds: ReadonlySet<string
     if (afterActive && activeTabId === null) activeTabId = tab.id
   }
   return { tabs, activeTabId: activeTabId ?? tabs.at(-1)?.id ?? null }
+}
+
+/** The row limit a kept tab comes back with: the one it was kept with, if that is still one to choose, or else `fallback`. */
+export function keptRowLimit(tab: KeptTab, choices: readonly number[], fallback: number): number {
+  return tab.rowLimit !== undefined && choices.includes(tab.rowLimit) ? tab.rowLimit : fallback
 }
 
 /** The highest number in a title such as "Query 3", so that a new tab can count on from it. 0 when there is none. */
