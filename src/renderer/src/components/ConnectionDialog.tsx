@@ -8,7 +8,7 @@ import { Input, Label, Select } from '@/components/ui/input'
 import { plural } from '@/lib/format'
 import { HUES, nextFreeHue, tintStyle } from '@/lib/hues'
 import { cn } from '@/lib/utils'
-import { useStore } from '@/store'
+import { reconnects, useStore } from '@/store'
 
 const TLS_OPTIONS: { value: TlsMode; label: string }[] = [
   { value: 'disabled', label: 'Off' },
@@ -48,6 +48,11 @@ function ConnectionForm({ editing, onDone }: { editing?: SavedConnection; onDone
   const [caProblem, setCaProblem] = useState<string | null>(null)
   const [hue, setHue] = useState(editing?.hue ?? nextFreeHue(connections.map((c) => c.hue)))
   const [keepHistory, setKeepHistory] = useState(editing?.keepHistory ?? true)
+  const [readOnly, setReadOnly] = useState(editing?.readOnly ?? false)
+  /** Tabs on this connection with a transaction open, which saving would roll back if it reconnects them. */
+  const openTransactions = useStore(
+    (state) => state.tabs.filter((tab) => tab.connectionId === editing?.id && tab.transaction).length,
+  )
   const [test, setTest] = useState<TestState>({ status: 'idle' })
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -68,6 +73,7 @@ function ConnectionForm({ editing, onDone }: { editing?: SavedConnection; onDone
     ca,
     hue,
     keepHistory,
+    readOnly,
   })
 
   const chooseCa = async () => {
@@ -262,7 +268,33 @@ function ConnectionForm({ editing, onDone }: { editing?: SavedConnection; onDone
             was kept before stays until you clear it from the history.
           </span>
         </label>
+
+        <label className="col-span-6 flex items-start gap-2 text-[12px] text-muted-foreground">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-[var(--foreground)]"
+            checked={readOnly}
+            onChange={(event) => setReadOnly(event.target.checked)}
+          />
+          <span>
+            <span className="text-foreground">Read-only</span>
+            <br />
+            Nothing can be changed through this connection: the grid and the tree offer no changes, and the server
+            refuses any statement that writes. For a guarantee, also connect as a user that may only read.
+          </span>
+        </label>
       </div>
+
+      {editing && openTransactions > 0 && reconnects(editing, input()) && (
+        <p className="flex items-start gap-1.5 border-t border-border px-5 py-2.5 text-[12.5px]" role="status">
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+          {openTransactions === 1
+            ? 'A tab on this connection has a transaction open. Saving these changes reconnects it, and the ' +
+              'database rolls back what the transaction changed.'
+            : `${openTransactions} tabs on this connection have a transaction open. Saving these changes reconnects ` +
+              'them, and the database rolls back what those transactions changed.'}
+        </p>
+      )}
 
       {(test.status !== 'idle' || saveError) && (
         <div className="selectable border-t border-border px-5 py-2.5 text-[12.5px]" role="status">

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, Database, History, ListTree, LoaderCircle, Play, Plus, Square, Timer, X } from 'lucide-react'
+import { ChevronDown, Database, History, ListTree, LoaderCircle, Lock, Play, Plus, Square, Timer, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -35,7 +35,8 @@ function TabStrip() {
     <div className="flex h-9 shrink-0 items-end gap-px overflow-x-auto border-b border-border bg-card pl-1.5 pr-1" role="tablist">
       {tabs.map((tab) => {
         const selected = tab.id === activeTabId
-        const hue = connections.find((connection) => connection.id === tab.connectionId)?.hue
+        const connection = connections.find((each) => each.id === tab.connectionId)
+        const hue = connection?.hue
         return (
           <div
             key={tab.id}
@@ -59,6 +60,8 @@ function TabStrip() {
             {selected && <span className="absolute inset-x-0 top-0 h-0.5 rounded-t-md bg-tint" />}
             {tab.running ? (
               <LoaderCircle className="size-3 shrink-0 animate-spin text-tint" />
+            ) : connection?.readOnly ? (
+              <Lock className="size-3 shrink-0 text-tint" aria-label="Read-only" />
             ) : (
               <span className="size-1.5 shrink-0 rounded-full bg-tint" />
             )}
