@@ -11,6 +11,7 @@ import {
   KeyRound,
   LoaderCircle,
   Lock,
+  Network,
   Pencil,
   Play,
   Plus,
@@ -253,6 +254,12 @@ function TableNode({
             <Rows3 />
             Open rows
           </ContextMenuItem>
+          {!view && (
+            <ContextMenuItem onSelect={() => setSchemaDialog({ kind: 'diagram', connectionId, database: ref.database, table: ref.table })}>
+              <Network />
+              Show diagram
+            </ContextMenuItem>
+          )}
           <ContextMenuSeparator />
           <Changes readOnly={readOnly}>
             {!view && (
@@ -542,6 +549,10 @@ function DatabaseNode({
           >
             <FileUp />
             Import CSV…
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => setSchemaDialog({ kind: 'diagram', connectionId, database })}>
+            <Network />
+            Show diagram
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={() => void loadSchema(connectionId, database, true)}>

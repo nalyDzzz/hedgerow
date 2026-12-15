@@ -1,4 +1,5 @@
 import { useStore } from '@/store'
+import { DiagramDialog } from './DiagramDialog'
 import { DropProgramDialog } from './DropProgramDialog'
 import { ImportDialog } from './ImportDialog'
 import { TableActionDialog } from './TableActionDialog'
@@ -17,6 +18,10 @@ export function SchemaDialogs() {
   if (dialog.kind === 'import') {
     const key = JSON.stringify(['import', dialog.connectionId, dialog.database, dialog.table])
     return <ImportDialog key={key} target={dialog} onClose={close} />
+  }
+  if (dialog.kind === 'diagram') {
+    const key = JSON.stringify([dialog.connectionId, dialog.database, dialog.table ?? null])
+    return <DiagramDialog key={key} target={dialog} onClose={close} />
   }
   // A window of its own for each table, so that nothing typed for one is shown for the next.
   const key = `${dialog.kind}:${dialog.connectionId}:${dialog.kind === 'create' ? dialog.database : `${dialog.table.database}.${dialog.table.table}`}`

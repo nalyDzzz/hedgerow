@@ -251,6 +251,8 @@ export type SchemaDialogState =
   | { kind: 'dropProgram'; connectionId: string; program: ProgramRef }
   /** Rows read from a file, into a new table in `database`, or into `table` when there is one. */
   | { kind: 'import'; connectionId: string; database: string; table: string | null }
+  /** A diagram of a database's tables and foreign keys, or of one table and the tables it is linked to. */
+  | { kind: 'diagram'; connectionId: string; database: string; table?: string }
 
 /** How running the statements of a change to a table went. */
 export type SchemaOutcome =
