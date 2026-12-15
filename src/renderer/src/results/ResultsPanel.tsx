@@ -385,10 +385,11 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
 
   const selectedKey = selected ? `${selected.row}:${selected.col}` : null
   const editInPanel = panelEdit !== null && panelEdit.cell === selectedKey
-  // A save that emptied the result, or added a row it does not return, still has to say it happened.
+  // A save that emptied the result, or added a row it does not return, still has to say it happened, and
+  // that it was rolled back: the rows on screen are not what the table holds then, even when there are none.
   const showNote =
     rowsResult !== null &&
-    (stored > 0 || Boolean(entry?.saved)) &&
+    (stored > 0 || Boolean(entry?.saved) || Boolean(entry?.rolledBack)) &&
     !tab.running &&
     // Unsaved changes say enough, except that the rows under them were rolled back.
     (changes === 0 || Boolean(entry?.rolledBack))
