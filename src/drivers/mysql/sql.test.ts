@@ -807,6 +807,10 @@ describe('what a read-only session refuses before sending it', () => {
       'SET @@session.transaction_read_only = DEFAULT',
       'SET @x = 1, @@local.tx_read_only = 0',
       'SET SESSION `transaction_read_only` = 0',
+      // Names in double quotes, as ANSI_QUOTES reads them.
+      'SET SESSION "transaction_read_only" = 0',
+      'SET @@session."transaction_read_only" = 0',
+      'SET "tx_read_only" := 0',
       'SET STATEMENT transaction_read_only = 0 FOR UPDATE t SET a = 1',
       '/*!80000 SET transaction_read_only = 0 */',
     ]) {

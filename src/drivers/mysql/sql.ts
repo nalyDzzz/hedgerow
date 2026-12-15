@@ -741,10 +741,11 @@ export function readOnlyRefusal(sql: string): string | null {
       continue
     }
     // Setting whether transactions may write, at any scope and in any form: `SESSION transaction_read_only = 0`,
-    // `@@transaction_read_only := 0`, and MariaDB's `SET STATEMENT transaction_read_only = 0 FOR ...`.
+    // `@@transaction_read_only := 0`, and MariaDB's `SET STATEMENT transaction_read_only = 0 FOR ...`. The name
+    // may be in double quotes too, which ANSI_QUOTES makes a name, and which the session can turn on unseen.
     const setsAccessMode = list.some(
       (token, at) =>
-        (token.kind === 'word' || token.kind === 'name') &&
+        (token.kind === 'word' || token.kind === 'name' || token.kind === 'text') &&
         ACCESS_MODE.has(token.text.toUpperCase()) &&
         (symbol(at + 1, '=') || (symbol(at + 1, ':') && symbol(at + 2, '='))),
     )
