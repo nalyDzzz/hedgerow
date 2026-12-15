@@ -2487,5 +2487,19 @@ describe.skipIf(!port)('mysql driver', () => {
       expect(await importer.importWarnings(target)).toEqual([])
       expect(await importer.importWarnings({ database: DB, table: 'not_there' })).toEqual([])
     })
+
+    it('does not add rows twice to a table that cannot take them back', async () => {
+      await session.execute('CREATE TABLE kept_keys (n INT PRIMARY KEY) ENGINE = MyISAM', options)
+      await begin()
+      const outcome = await importer.importRows({
+        table: { database: DB, table: 'kept_keys' },
+        columns: ['n'],
+        rows: [['1'], ['2'], ['1'], ['3']],
+      })
+      expect(outcome).toMatchObject({ ok: false, code: 'ER_DUP_ENTRY', notUndone: expect.stringMatching(/stays in it/) })
+      expect(outcome).not.toHaveProperty('row')
+      await importer.execute('ROLLBACK', options)
+      expect(rows(await session.execute('SELECT n FROM kept_keys ORDER BY n', options)).rows).toEqual([[1], [2]])
+    })
   })
 })

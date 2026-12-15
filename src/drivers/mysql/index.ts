@@ -1384,9 +1384,21 @@ class MysqlSession implements DriverSession {
       }
 
       if (refused !== null) {
+        const back = await runCommand(this.connection, `ROLLBACK TO SAVEPOINT ${IMPORT_SAVEPOINT}`)
+        if (back.warningStatus) {
+          // A table that keeps no transactions holds on to what the statement added before the row it
+          // refused. Added again to find that row, those would be there twice.
+          const failure = refused as MysqlError
+          return {
+            ok: false,
+            message: failure.sqlMessage || failure.message || 'The table refused the rows.',
+            code: failure.code,
+            notUndone:
+              'The table cannot take rows back, so whatever this import added before the row it refused stays in it.',
+          }
+        }
         // The statement says what was wrong, but not always with which row. Added again one row at a
         // time, the first that fails is the one: rows before it are in, as they were in the statement.
-        await runCommand(this.connection, `ROLLBACK TO SAVEPOINT ${IMPORT_SAVEPOINT}`)
         let row: number | undefined
         for (const [at, values] of request.rows.entries()) {
           this.stopIfAsked()
