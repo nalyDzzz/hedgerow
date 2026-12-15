@@ -484,7 +484,15 @@ export interface ImportRows {
 
 /** What adding rows from a file did. When it is not `ok`, none of the rows it was given were added, unless `notUndone` says otherwise. */
 export type ImportOutcome =
-  | { ok: true; inserted: number }
+  | {
+      ok: true
+      inserted: number
+      /**
+       * True when the table keeps no transactions, so that these rows stay in it
+       * whatever comes after, even when the transaction is rolled back.
+       */
+      kept?: boolean
+    }
   | {
       ok: false
       /** The row the table refused, by its place in the request. Absent when no single row was to blame, or the import was stopped. */

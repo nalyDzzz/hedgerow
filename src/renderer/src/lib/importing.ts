@@ -8,6 +8,7 @@
  */
 import type { AppApi } from '@shared/api'
 import type { StatementResult, TableRef } from '@shared/driver'
+import { formatCount } from './format'
 
 /** The calls an import makes. */
 export type ImportApi = {
@@ -51,6 +52,8 @@ export class ImportRun {
   private sessionId: string | null = null
   private stopping = false
   private committing = false
+  /** Rows earlier batches added to a table that keeps no transactions. They stay, whatever comes after. */
+  private kept = 0
 
   constructor(
     private readonly api: ImportApi,
@@ -100,6 +103,7 @@ export class ImportRun {
           })
         }
         inserted += outcome.inserted
+        if (outcome.kept) this.kept += outcome.inserted
         this.progress(inserted)
       }
 
@@ -129,13 +133,24 @@ export class ImportRun {
     }
   }
 
+  /** Says which rows stay in a table that keeps no transactions, besides what the driver said of the last batch. */
+  private withKept(failed: Extract<ImportResult, { ok: false }>): Extract<ImportResult, { ok: false }> {
+    if (this.kept === 0) return failed
+    const rows = this.kept === 1 ? 'the row' : `the ${formatCount(this.kept)} rows`
+    const kept =
+      `The table cannot take rows back, so ${rows} added before the import ${failed.stopped ? 'was stopped' : 'failed'} ` +
+      `${this.kept === 1 ? 'stays' : 'stay'} in it` +
+      (failed.notUndone ? ', and some of the rows after them may too.' : '.')
+    return { ...failed, notUndone: kept }
+  }
+
   /**
    * Takes back what the import did: rolls back the rows, and drops the table
    * it made. Says so when that may not have worked.
    */
   private async undo(created: boolean, why: Omit<Extract<ImportResult, { ok: false }>, 'ok'>): Promise<ImportResult> {
     const { api, job } = this
-    const failed: ImportResult = { ok: false, ...why }
+    const failed = this.withKept({ ok: false, ...why })
     let sessionId = this.sessionId
     // A session that failed is gone, and the server took back what it had not committed.
     if (sessionId && (await api.sessions.usable(sessionId).catch(() => false))) {
@@ -153,7 +168,9 @@ export class ImportRun {
         const result = await api.sessions.execute(sessionId, sql, options)
         if (result.kind === 'error') throw new Error(result.message)
       }
-      return failed
+      // Rows that stayed in the new table went with it.
+      const { notUndone: _gone, ...undone } = failed
+      return undone
     } catch (error) {
       return {
         ...failed,
