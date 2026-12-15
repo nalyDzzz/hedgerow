@@ -1189,10 +1189,20 @@ export function parameterNames(statements: string[], mode: SqlMode): string[] {
   return [...new Set(statements.flatMap((sql) => parameterPlaces(sql, mode).map(({ name }) => name)))]
 }
 
-/** A value for a parameter, written the way MySQL reads it. */
-function parameterValue(name: string, value: ParameterValue | undefined, mode: SqlMode): string {
+/**
+ * A value for a parameter, written the way MySQL reads it. With `sure` false,
+ * the session may no longer read a backslash the way `mode` says.
+ */
+function parameterValue(name: string, value: ParameterValue | undefined, mode: SqlMode, sure: boolean): string {
   if (!value) throw new DriverError(`\`${name}\` has no value.`, 'NO_VALUE')
   if (value.kind === 'sql') return value.text
+  // Without a backslash, text is written the same for either reading. With one, it depends on the reading.
+  if (value.kind === 'text' && !sure && /[\\\0]/.test(value.text)) {
+    throw new DriverError(
+      `The value for \`${name}\` has a backslash, and a statement before it may change how the session reads one. Run that statement on its own first.`,
+      'MODE_MAY_CHANGE',
+    )
+  }
   if (value.kind === 'text') return quoteString(value.text, mode)
   const text = value.text.trim()
   // Bare, so that a large integer is compared as one and not turned into a double first.
@@ -1200,13 +1210,36 @@ function parameterValue(name: string, value: ParameterValue | undefined, mode: S
   throw new DriverError(`“${value.text}” is not a number, and \`${name}\` is to be one.`, 'NOT_A_NUMBER')
 }
 
-/** A statement with each of its parameters replaced by its value. A value is not read again for parameters. */
-export function fillParameters(sql: string, values: Record<string, ParameterValue>, mode: SqlMode): string {
+/**
+ * A statement with each of its parameters replaced by its value. A value is
+ * not read again for parameters. With `sure` false, as for a statement after
+ * one that may change `sql_mode`, text with a backslash is refused.
+ */
+export function fillParameters(sql: string, values: Record<string, ParameterValue>, mode: SqlMode, sure = true): string {
   let filled = ''
   let done = 0
   for (const { name, from, to } of parameterPlaces(sql, mode)) {
-    filled += sql.slice(done, from) + parameterValue(name, Object.hasOwn(values, name) ? values[name] : undefined, mode)
+    filled +=
+      sql.slice(done, from) + parameterValue(name, Object.hasOwn(values, name) ? values[name] : undefined, mode, sure)
     done = to
   }
   return filled + sql.slice(done)
+}
+
+/**
+ * Statements run one after the other, with their parameters replaced by their
+ * values. One that may change `sql_mode` may change how the session reads a
+ * backslash in the statements after it, in a way that cannot be known before
+ * it runs: `SET sql_mode = @saved`. Their text is only written where that does
+ * not matter. A statement is read whole before it runs, so its own values are
+ * written for the mode before it.
+ */
+export function fillBatchParameters(statements: string[], values: Record<string, ParameterValue>, mode: SqlMode): string[] {
+  let sure = true
+  return statements.map((sql) => {
+    const filled = fillParameters(sql, values, mode, sure)
+    // Wherever it is, a string to PREPARE included.
+    if (/sql_mode/i.test(sql)) sure = false
+    return filled
+  })
 }

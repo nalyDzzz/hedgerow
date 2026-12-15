@@ -44,7 +44,7 @@ import {
   changedView,
   changesEveryRow,
   editStatements,
-  fillParameters,
+  fillBatchParameters,
   givesNameAway,
   isEditStatement,
   isInsert,
@@ -1612,6 +1612,6 @@ export const mysqlDriver: Driver = {
     values: Record<string, ParameterValue>,
     backslashEscapes: boolean,
   ): Promise<string[]> {
-    return statements.map((sql) => fillParameters(sql, values, { backslashEscapes }))
+    return fillBatchParameters(statements, values, { backslashEscapes })
   },
 }

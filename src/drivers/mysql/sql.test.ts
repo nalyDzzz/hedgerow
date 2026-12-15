@@ -7,6 +7,7 @@ import {
   changesEveryRow,
   columnTest,
   editStatements,
+  fillBatchParameters,
   fillParameters,
   givesNameAway,
   isEditStatement,
@@ -879,5 +880,23 @@ describe('parameters in a statement', () => {
     expect(() => fillParameters('SELECT ${n}', {}, usual)).toThrow('`n` has no value.')
     // A name such as constructor is a parameter like any other, not something every object has.
     expect(() => fillParameters('SELECT ${constructor}', {}, usual)).toThrow('`constructor` has no value.')
+  })
+
+  it('refuse text with a backslash after a statement that may change how the session reads one', () => {
+    const batch = ["SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'", 'INSERT INTO t (path) VALUES (${path})']
+    for (const mode of [usual, literalBackslash]) {
+      expect(() => fillBatchParameters(batch, { path: text('C:\\temp') }, mode)).toThrow(/has a backslash/)
+      expect(() => fillBatchParameters(batch, { path: text('a\0b') }, mode)).toThrow(/has a backslash/)
+    }
+    // Other text is written the same for either reading, and numbers and SQL have no strings to read.
+    expect(fillBatchParameters(batch, { path: text("it's") }, usual)).toEqual([batch[0], "INSERT INTO t (path) VALUES ('it''s')"])
+    expect(fillBatchParameters(batch, { path: sql("'C:\\\\temp'") }, usual)[1]).toBe("INSERT INTO t (path) VALUES ('C:\\\\temp')")
+    // The statement that changes the mode is itself read in the mode before it, and so is one before it.
+    const before = fillBatchParameters(
+      ['SELECT ${path}', "SET sql_mode = 'NO_BACKSLASH_ESCAPES', @p = ${path}"],
+      { path: text('C:\\temp') },
+      usual,
+    )
+    expect(before).toEqual(["SELECT 'C:\\\\temp'", "SET sql_mode = 'NO_BACKSLASH_ESCAPES', @p = 'C:\\\\temp'"])
   })
 })
