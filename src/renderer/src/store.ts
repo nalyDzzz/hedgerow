@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ConnectionInput, SavedConnection } from '@shared/api'
+import type { ConnectionInput, KeptTabs, SavedConnection } from '@shared/api'
 import type {
   CellValue,
   RowChange,
@@ -16,6 +16,7 @@ import type {
 } from '@shared/driver'
 import { SYSTEM_DATABASES, nodeKey } from './lib/find-in-tree'
 import { plainNumber } from './lib/format'
+import { lastQueryNumber } from './lib/kept-tabs'
 import type { LocalOrder } from './lib/order'
 import { changesSchema } from './lib/sql'
 
@@ -254,6 +255,12 @@ interface State {
   focusConnection(id: string): void
 
   newTab(connectionId: string, options?: NewTabOptions): void
+  /**
+   * Opens the tabs kept from the last time the app ran, after any that are open, and
+   * shows the one that was showing if none is. They have run nothing, have no session,
+   * and do not connect: that is up to whoever shows them.
+   */
+  restoreTabs(kept: KeptTabs): void
   closeTab(id: string): void
   setActiveTab(id: string): void
   setTabSql(id: string, sql: string): void
@@ -595,11 +602,12 @@ export const useStore = create<State>()((set, get) => {
     return entry?.result.kind === 'rows' && entry.result.pageable ? entry : undefined
   }
 
-  const createTab = (connectionId: string, options: NewTabOptions): Tab => {
+  /** A tab that has run nothing and has no session yet. It is not among the tabs until it is put there. */
+  const blankTab = (connectionId: string, options: NewTabOptions, id: string = crypto.randomUUID()): Tab => {
     const connection = get().connections.find((c) => c.id === connectionId)
     const database = options.database ?? (connection?.database || null)
-    const tab: Tab = {
-      id: crypto.randomUUID(),
+    return {
+      id,
       connectionId,
       title: options.title ?? `Query ${++queryCounter}`,
       database,
@@ -619,6 +627,11 @@ export const useStore = create<State>()((set, get) => {
       selected: null,
       rowLimit: 1000,
     }
+  }
+
+  const createTab = (connectionId: string, options: NewTabOptions): Tab => {
+    const tab = blankTab(connectionId, options)
+    const { database } = tab
     set((state) => ({ tabs: [...state.tabs, tab], activeTabId: tab.id, focusedConnectionId: connectionId }))
 
     void get()
@@ -898,6 +911,22 @@ export const useStore = create<State>()((set, get) => {
     newTab(connectionId, options = {}) {
       if (options.table && options.sql === undefined) void openTable(connectionId, options.table)
       else createTab(connectionId, options)
+    },
+
+    restoreTabs(kept) {
+      // A table tab comes back as the statement it showed: it is not a view of the table any more.
+      const restored = kept.tabs.map((tab) =>
+        blankTab(tab.connectionId, { title: tab.title, database: tab.database, sql: tab.sql }, tab.id),
+      )
+      if (restored.length === 0) return
+      // New tabs count on from the ones that came back.
+      queryCounter = Math.max(queryCounter, lastQueryNumber(restored.map((tab) => tab.title)))
+      set((state) => {
+        const tabs = [...state.tabs, ...restored]
+        if (state.activeTabId) return { tabs }
+        const showing = restored.find((tab) => tab.id === kept.activeTabId) ?? restored[0]
+        return { tabs, activeTabId: showing.id, focusedConnectionId: showing.connectionId }
+      })
     },
 
     closeTab(id) {

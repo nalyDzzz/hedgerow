@@ -5,10 +5,12 @@ import type { AppApi, ChosenCertificate, ConnectionInput, IpcEnvelope } from '@s
 import type { ConnectionParams } from '@shared/driver'
 import type { ConnectionStore } from './connection-store'
 import type { DriverHost } from './driver-host-client'
+import type { TabStore } from './tab-store'
 import type { Updater } from './updater'
 
 interface Context {
   store: ConnectionStore
+  tabs: TabStore
   host: DriverHost
   updater: Updater
   window(): BrowserWindow | null
@@ -66,7 +68,7 @@ async function chooseCertificate(window: BrowserWindow | null): Promise<ChosenCe
   }
 }
 
-export function registerIpc({ store, host, updater, window }: Context): void {
+export function registerIpc({ store, tabs, host, updater, window }: Context): void {
   const api: Omit<AppApi, 'platform'> = {
     connections: {
       list: async () => store.list(),
@@ -124,6 +126,11 @@ export function registerIpc({ store, host, updater, window }: Context): void {
           })
         }
       },
+    },
+
+    tabs: {
+      load: async () => tabs.load(),
+      keep: async (kept) => tabs.keep(kept),
     },
   }
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { safeStorage } from 'electron'
 import type { ConnectionInput, SavedConnection } from '@shared/api'
 import type { ConnectionParams, DriverId, TlsMode } from '@shared/driver'
@@ -19,7 +19,7 @@ interface Row {
 }
 
 /**
- * Saved connections, kept in a SQLite file in the app's data folder.
+ * Saved connections, kept in the app's SQLite file in its data folder.
  * Passwords are encrypted with the operating system's credential storage
  * and never leave the main process.
  */
@@ -28,8 +28,8 @@ export class ConnectionStore {
   /** Passwords held only until quit, for systems with no credential storage. */
   private readonly unsavedPasswords = new Map<string, string>()
 
-  constructor(file: string) {
-    this.db = new DatabaseSync(file)
+  constructor(db: DatabaseSync) {
+    this.db = db
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS connections (
         id         TEXT PRIMARY KEY,

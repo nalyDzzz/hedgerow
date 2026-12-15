@@ -1,11 +1,13 @@
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { app, BrowserWindow, Menu, nativeTheme, net, shell } from 'electron'
 import { APP_NAME } from '@shared/app'
 import windowIcon from '../../build/icon.png?asset'
 import { ConnectionStore } from './connection-store'
 import { DriverHost } from './driver-host-client'
 import { registerIpc, TITLE_BAR_HEIGHT } from './ipc'
+import { TabStore } from './tab-store'
 import { installerFor, UPDATED_ARGUMENT } from './update-install'
 import { Updater } from './updater'
 
@@ -132,8 +134,11 @@ function start(): void {
   })
 
   void app.whenReady().then(() => {
-    const store = new ConnectionStore(join(app.getPath('userData'), 'app.db'))
-    registerIpc({ store, host, updater, window: () => mainWindow })
+    // One file holds the saved connections and the tabs that were open.
+    const db = new DatabaseSync(join(app.getPath('userData'), 'app.db'))
+    const store = new ConnectionStore(db)
+    const tabs = new TabStore(db)
+    registerIpc({ store, tabs, host, updater, window: () => mainWindow })
     installMenu()
     createWindow()
     // Later, because the installer that started this version may still be finishing.
