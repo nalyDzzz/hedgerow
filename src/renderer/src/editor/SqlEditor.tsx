@@ -165,9 +165,9 @@ function statementCompletions(
     const range = statementRangeAt(context.state, context.pos)
     const start = range ? Math.min(range.from, context.pos) : 0
     const text = context.state.sliceDoc(start, context.pos)
-    // A database the statement names tables in is read, for the keys of its tables to be known next time.
-    for (const named of databasesNamed(text, backslashEscapes)) {
-      if (!schemas[named]) void useStore.getState().loadSchema(connectionId, named)
+    // The tab's database and any the statement names tables in are read, for the keys of their tables to be known next time.
+    for (const named of [database, ...databasesNamed(text, backslashEscapes)]) {
+      if (named && !schemas[named]) void useStore.getState().loadSchema(connectionId, named)
     }
     const found = completeStatement(text, { database, schemas }, backslashEscapes)
     if (!found) return null
