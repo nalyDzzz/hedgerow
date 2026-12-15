@@ -1152,6 +1152,7 @@ class MysqlSession implements DriverSession {
         ...(this.closed ? { connectionLost: true } : {}),
         ...(notUndone ? { notUndone } : {}),
         durationMs: elapsed(),
+        transaction: await this.transactionOpen(false),
       }
     } finally {
       this.running = false

@@ -1226,7 +1226,7 @@ describe.skipIf(!port)('mysql driver', () => {
           `UPDATE ${TABLE} SET \`bio\` = 'gone' WHERE \`id\` = 3`,
           `UPDATE ${TABLE} SET \`bio\` = 'nobody' WHERE \`id\` = 999`,
         ])
-        expect(outcome).toMatchObject({ ok: false, statement: 1, code: 'ROW_COUNT' })
+        expect(outcome).toMatchObject({ ok: false, statement: 1, code: 'ROW_COUNT', transaction: true })
         expect(outcome).not.toHaveProperty('notUndone')
         expect(outcome).toMatchObject({ message: expect.not.stringMatching(/whole transaction/) })
         expect([await bio(1), await bio(3)]).toEqual(['kept', was])
@@ -1249,7 +1249,7 @@ describe.skipIf(!port)('mysql driver', () => {
         const outcome = await pending
         await other.execute('ROLLBACK', options)
         await other.close()
-        expect(outcome).toMatchObject({ ok: false, code: 'ER_LOCK_DEADLOCK' })
+        expect(outcome).toMatchObject({ ok: false, code: 'ER_LOCK_DEADLOCK', transaction: false })
         expect(outcome).toMatchObject({ message: expect.stringMatching(/rolled back the whole transaction/) })
         expect(await open()).toBe(false)
         expect(await bio(1)).toBe('before')

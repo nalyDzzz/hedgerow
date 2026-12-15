@@ -463,6 +463,11 @@ export type SaveResult =
        * fit to show a person as-is.
        */
       notUndone?: string
+      /**
+       * Whether the session has a transaction open after the failure: the one
+       * the save ran inside may have gone with it. Absent when it is not known.
+       */
+      transaction?: boolean
       durationMs: number
     }
 
