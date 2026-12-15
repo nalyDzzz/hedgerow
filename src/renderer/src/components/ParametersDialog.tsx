@@ -27,6 +27,13 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** What happens to the statement once its values are in, in the words of the window. Explain is for one statement. */
+const PURPOSES = {
+  run: { button: 'Run', does: 'runs', do: 'run' },
+  explain: { button: 'Explain', does: 'is explained', do: 'are explained' },
+  analyze: { button: 'Explain Analyze', does: 'runs to be measured', do: 'run to be measured' },
+} as const
+
 /** Several statements are shown one after the other, each ended as it would be in a script. */
 function script(statements: string[]): string {
   return statements.length === 1 ? statements[0] : statements.map((statement) => `${statement};`).join('\n')
@@ -110,6 +117,7 @@ function ParametersForm({ question }: { question: ParametersQuestion }) {
 
   const current = preview.state !== 'working' && preview.of === values ? preview : null
   const many = question.statements.length > 1
+  const purpose = PURPOSES[question.purpose]
 
   return (
     <DialogContent
@@ -136,7 +144,7 @@ function ParametersForm({ question }: { question: ParametersQuestion }) {
         <DialogTitle>Fill in {plural(names.length, 'parameter')}</DialogTitle>
         <DialogDescription className="mt-1.5">
           Each value takes the place of its parameter in the {many ? 'statements' : 'statement'} that{' '}
-          {many ? 'run' : 'runs'}, on <span className="font-medium text-foreground">{question.connection}</span>
+          {many ? purpose.do : purpose.does}, on <span className="font-medium text-foreground">{question.connection}</span>
           {question.database && (
             <>
               , in <span className="font-mono text-[11.5px]">{question.database}</span>
@@ -177,7 +185,7 @@ function ParametersForm({ question }: { question: ParametersQuestion }) {
         </div>
 
         <p className="mt-3 mb-1 text-[12px] font-medium text-muted-foreground">
-          {many ? 'These statements run' : 'This statement runs'}
+          {many ? `These statements ${purpose.do}` : `This statement ${purpose.does}`}
         </p>
         <div
           className="max-h-[min(220px,35vh)] min-h-[34px] overflow-auto rounded-md border border-border"
@@ -203,7 +211,7 @@ function ParametersForm({ question }: { question: ParametersQuestion }) {
           </Button>
           <Button size="lg" variant="tint" type="submit" disabled={running}>
             {running && <LoaderCircle className="animate-spin" />}
-            {many ? `Run ${question.statements.length}` : 'Run'}
+            {many ? `${purpose.button} ${question.statements.length}` : purpose.button}
           </Button>
         </div>
       </form>

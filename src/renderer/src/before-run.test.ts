@@ -28,9 +28,15 @@ Object.assign(globalThis, { window: { api: { drivers: { checkStatements, findPar
 
 const remember = vi.fn()
 
-function pending(statements: string[], tabId = 'tab', parameters: Record<string, ParameterValue> = {}): PendingRun {
+function pending(
+  statements: string[],
+  tabId = 'tab',
+  parameters: Record<string, ParameterValue> = {},
+  purpose?: PendingRun['purpose'],
+): PendingRun {
   return {
     tabId,
+    ...(purpose ? { purpose } : {}),
     driver: 'mysql',
     connection: 'Local',
     database: 'shop',
@@ -147,5 +153,36 @@ describe('parameters before statements run', () => {
     await expect(checkBeforeRunning(pending(['SELECT 1']))).resolves.toEqual(['SELECT 1'])
     expect(findParameters).toHaveBeenCalledTimes(1)
     expect(useRunQuestion.getState().question).toBeNull()
+  })
+
+  it('are asked for before a plan too, and the question says what the statement is for', async () => {
+    for (const purpose of ['explain', 'analyze'] as const) {
+      const running = checkBeforeRunning(pending(['DELETE FROM t WHERE id = ${id}'], 'tab', {}, purpose))
+      const question = await asked('parameters')
+      expect(question.purpose).toBe(purpose)
+      answerParameters({ values: { id: value('7') }, statements: ['DELETE FROM t WHERE id = 7'] })
+      await expect(running).resolves.toEqual(['DELETE FROM t WHERE id = 7'])
+    }
+    const running = checkBeforeRunning(pending(['SELECT ${id}']))
+    expect((await asked('parameters')).purpose).toBe('run')
+    answerParameters(null)
+    await running
+  })
+})
+
+describe('the checks before a plan', () => {
+  it('do not ask about every row: Explain runs nothing, and Explain Analyze asks a question of its own', async () => {
+    for (const purpose of ['explain', 'analyze'] as const) {
+      await expect(checkBeforeRunning(pending(['DELETE FROM t'], 'tab', {}, purpose))).resolves.toEqual(['DELETE FROM t'])
+    }
+    expect(checkStatements).not.toHaveBeenCalled()
+    expect(useRunQuestion.getState().question).toBeNull()
+  })
+
+  it('hold back a statement whose values are not one statement for each', async () => {
+    const running = checkBeforeRunning(pending(['SELECT ${a}']))
+    await asked('parameters')
+    answerParameters({ values: { a: { text: '1', kind: 'number' } }, statements: ['SELECT 1', 'SELECT 2'] })
+    await expect(running).rejects.toThrow('A check gave back a different number of statements.')
   })
 })
