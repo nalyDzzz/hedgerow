@@ -3,7 +3,9 @@ import {
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
+  closeCompletion,
   completionKeymap,
+  completionStatus,
   type Completion,
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -160,6 +162,13 @@ function createState(doc: string): EditorState {
       bracketMatching(),
       closeBrackets(),
       autocompletion(),
+      // A list still on its way when the editor loses the keyboard, as it does to a question Mod-Enter opens,
+      // would open later over whatever took it. One already open closes by itself.
+      EditorView.domEventHandlers({
+        blur: (_event, editor) => {
+          if (completionStatus(editor.state) === 'pending') closeCompletion(editor)
+        },
+      }),
       highlightSelectionMatches(),
       appearance,
       activeStatement,
