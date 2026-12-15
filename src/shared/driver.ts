@@ -725,6 +725,11 @@ export interface EveryRowChange {
   tables: string[]
   /** True when it deletes the rows, false when it changes values in them. */
   deletes: boolean
+  /**
+   * True when it reaches every row of those tables. False when a LIMIT stops it
+   * after so many, or a join keeps it to the rows the join finds.
+   */
+  whole: boolean
   /** Why nothing narrows it down, in a sentence fit to show a person as-is. */
   reason: string
 }

@@ -17,6 +17,7 @@ import type {
   TableView,
   ViewChange,
 } from '@shared/driver'
+import { checkBeforeRunning } from './before-run'
 import { SYSTEM_DATABASES, nodeKey } from './lib/find-in-tree'
 import { plainNumber } from './lib/format'
 import { lastQueryNumber } from './lib/kept-tabs'
@@ -390,6 +391,11 @@ let schemaSession: string | null = null
 const schemaReads = new Map<string, string>()
 /** Shows a statement the app wrote in a tab's editor. Set by the editor, which the store knows nothing else about. */
 let showInEditor: (tabId: string, sql: string) => void = () => {}
+/**
+ * Statements the checks before running handed back, which `run` sends as they are.
+ * Each is a list made for the purpose, so no caller of `run` can hold one.
+ */
+const checked = new WeakSet<string[]>()
 
 /**
  * Registers the editor to be told, at that moment, when the app has written a
@@ -653,6 +659,54 @@ export const useStore = create<State>()((set, get) => {
       // A session cannot be taken out of a database again, only moved to another.
       if (now) await api.sessions.setDatabase(sessionId, now).catch(() => {})
       if (tabById(id)?.sessionId === sessionId) patchTab(id, { database: now ?? wanted })
+    }
+  }
+
+  /**
+   * Takes statements through the checks in `before-run.ts`, as `run` does with
+   * any it is given, and gives back the ones to send. Null when nothing is to
+   * run. When the checks cannot be made, nothing runs either, and the tab says
+   * why where its results go.
+   */
+  const checkFirst = async (tab: Tab, statements: string[]): Promise<string[] | null> => {
+    const connection = get().connections.find((each) => each.id === tab.connectionId)
+    try {
+      if (!connection) throw new Error('Its connection is no longer saved.')
+      const ready = await checkBeforeRunning({
+        tabId: tab.id,
+        driver: connection.driver,
+        connection: connection.name,
+        database: tab.database,
+        statements,
+      })
+      if (!ready) return null
+      const copy = [...ready]
+      checked.add(copy)
+      return copy
+    } catch (error) {
+      const latest = tabById(tab.id)
+      if (!latest) return null
+      const report = () =>
+        patchTab(tab.id, (now) => ({
+          results: [
+            {
+              id: ++resultCounter,
+              sql: statements[0],
+              result: {
+                kind: 'error',
+                message: `Nothing was run, because the statements could not be checked first. ${message(error)}`,
+                durationMs: 0,
+                database: now.database,
+                transaction: now.transaction,
+              },
+            },
+          ],
+          activeResult: 0,
+          selected: null,
+        }))
+      // This takes the place of the results, and unsaved changes to them would go too.
+      if (!askBeforeDiscarding(latest, 'run', report)) report()
+      return null
     }
   }
 
@@ -1061,6 +1115,12 @@ export const useStore = create<State>()((set, get) => {
     async run(id, statements) {
       const tab = tabById(id)
       if (!tab || tab.running || statements.length === 0) return
+      // Nothing is sent before the checks have let the statements through, and they may hand back others to send.
+      if (!checked.has(statements)) {
+        const ready = await checkFirst(tab, statements)
+        if (ready) await get().run(id, ready)
+        return
+      }
       // Running replaces the results, and unsaved changes to them would go too.
       if (askBeforeDiscarding(tab, 'run', () => void get().run(id, statements))) return
       patchTab(id, { running: true, cancelRequested: false, results: [], activeResult: 0, selected: null })

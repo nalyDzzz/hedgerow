@@ -960,7 +960,12 @@ function everyRowIn(all: Token[]): EveryRowChange | null {
     at += word(at + 1, 'TABLE') ? 2 : 1
     const named = qualifiedName(list, at)
     if (!named) return null
-    return { tables: [named.name], deletes: true, reason: 'TRUNCATE empties the table at once, and cannot be rolled back.' }
+    return {
+      tables: [named.name],
+      deletes: true,
+      whole: true,
+      reason: 'TRUNCATE empties the table at once, and cannot be rolled back.',
+    }
   }
 
   const deletes = word(at, 'DELETE')
@@ -1032,7 +1037,7 @@ function everyRowIn(all: Token[]): EveryRowChange | null {
         : 'Its WHERE holds for every row.'
   }
   const tables = [...new Set(targets.map((name) => referredTo(references, name)))]
-  return { tables, deletes, reason }
+  return { tables, deletes, whole: !several && !limited, reason }
 }
 
 /**

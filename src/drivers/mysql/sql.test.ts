@@ -656,8 +656,8 @@ describe('a statement that changes every row of a table', () => {
   const tablesOf = (sql: string) => changesEveryRow(sql)?.tables ?? null
 
   it('is an UPDATE or a DELETE with no WHERE', () => {
-    expect(changesEveryRow('DELETE FROM t')).toEqual({ tables: ['t'], deletes: true, reason: 'It has no WHERE.' })
-    expect(changesEveryRow('UPDATE t SET a = 1')).toEqual({ tables: ['t'], deletes: false, reason: 'It has no WHERE.' })
+    expect(changesEveryRow('DELETE FROM t')).toEqual({ tables: ['t'], deletes: true, whole: true, reason: 'It has no WHERE.' })
+    expect(changesEveryRow('UPDATE t SET a = 1')).toEqual({ tables: ['t'], deletes: false, whole: true, reason: 'It has no WHERE.' })
     expect(tablesOf('update `shop`.`order lines` set qty = qty + 1;')).toEqual(['shop.order lines'])
     expect(tablesOf('DELETE LOW_PRIORITY QUICK IGNORE FROM shop.orders AS o')).toEqual(['shop.orders'])
     expect(tablesOf('UPDATE IGNORE t AS x SET x.a = 1')).toEqual(['t'])
@@ -733,11 +733,18 @@ describe('a statement that changes every row of a table', () => {
     expect(changesEveryRow('UPDATE t SET a = 1 ORDER BY id LIMIT 10')?.reason).toBe('It has no WHERE, only a LIMIT on how many rows.')
     expect(changesEveryRow('DELETE FROM t WHERE 1 LIMIT 10')?.reason).toBe('Its WHERE holds for every row, and only a LIMIT says how many.')
     expect(changesEveryRow('DELETE FROM t WHERE id > 5 LIMIT 10')).toBeNull()
+    // So it does not reach every row, only some that nothing chooses.
+    expect(changesEveryRow('DELETE FROM t LIMIT 10')?.whole).toBe(false)
   })
 
   it('names the tables a multi-table UPDATE changes', () => {
     const join = changesEveryRow('UPDATE orders o JOIN customers c ON o.customer_id = c.id SET o.status = c.tier')
-    expect(join).toEqual({ tables: ['orders'], deletes: false, reason: 'It has no WHERE, so it reaches every row the join finds.' })
+    expect(join).toEqual({
+      tables: ['orders'],
+      deletes: false,
+      whole: false,
+      reason: 'It has no WHERE, so it reaches every row the join finds.',
+    })
     expect(tablesOf('UPDATE orders AS o, customers AS c SET o.a = 1, c.b = 2')).toEqual(['orders', 'customers'])
     expect(tablesOf('UPDATE shop.orders JOIN shop.customers USING (id) SET shop.orders.a = 1')).toEqual(['shop.orders'])
     // A column named without its table could be in either.
@@ -762,6 +769,7 @@ describe('a statement that changes every row of a table', () => {
     expect(changesEveryRow('TRUNCATE TABLE shop.orders')).toEqual({
       tables: ['shop.orders'],
       deletes: true,
+      whole: true,
       reason: 'TRUNCATE empties the table at once, and cannot be rolled back.',
     })
     expect(tablesOf('truncate `orders`')).toEqual(['orders'])

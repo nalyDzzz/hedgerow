@@ -47,6 +47,10 @@ be added without touching the UI.
   temporary table. Explain Analyze (MySQL 8.0.18 and later) runs the statement and shows how each step really
   went beside what was expected, and asks first when the statement does more than read. The plan goes beside
   the results instead of replacing them, and MySQL's own answer is a click away
+- A question before a statement that would change every row of a table: an `UPDATE` or `DELETE` with no
+  `WHERE`, or with one that holds for every row such as `WHERE 1`, and a `TRUNCATE` typed by hand. It names
+  the table, and Cancel has the focus. Run all asks once, about each statement it would stop at, and then
+  runs all of them or none. A `WHERE` in a comment or a string does not count
 - A mark on a tab that has a transaction open, and a question before closing it rolls the transaction back
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
 - Pages for a result longer than the row limit: step to the next page or back, or count the rows and go to
@@ -242,7 +246,8 @@ A driver returns plain data only: strings, numbers, `null`, and a small summary 
 Return anything that would lose precision as a string.
 
 A driver also writes every statement the app generates, because each database quotes names and values its
-own way, and it decides which results can be edited. `src/drivers/mysql/sql.ts` is where MySQL's statements
+own way, and it decides which results can be edited. It reads the statements a person runs before they are
+sent, too, to say which would change every row of a table. `src/drivers/mysql/sql.ts` is where MySQL's statements
 for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and writes the
 statements that change one. Plans are the driver's too: `src/drivers/mysql/explain.ts` reads MySQL's answer
 to `EXPLAIN` into the small plan type the UI shows, so the UI never reads a database's own format.
