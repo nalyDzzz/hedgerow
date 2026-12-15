@@ -7,6 +7,8 @@ import {
   completionKeymap,
   completionStatus,
   type Completion,
+  type CompletionContext,
+  type CompletionResult,
 } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { sql, type SQLNamespace } from '@codemirror/lang-sql'
@@ -22,6 +24,7 @@ import {
   lineNumbers,
   placeholder,
 } from '@codemirror/view'
+import { completeStatement, databasesNamed, type StatementCompletion } from '@/lib/completions'
 import { placeStatement, terminated } from '@/lib/history'
 import { dialectFor, splitStatements } from '@/lib/sql'
 import { MOD } from '@/lib/utils'
@@ -140,13 +143,55 @@ export function insertStatement(statement: string): boolean {
   return true
 }
 
-function sqlSupport(schema: SQLNamespace, database: string | null, backslashEscapes: boolean) {
-  return sql({
+/** The icon each kind of suggestion from the statement is shown with. */
+const COMPLETION_TYPES: Record<StatementCompletion['kind'], string> = {
+  join: 'type',
+  condition: 'property',
+  grouping: 'property',
+}
+
+/**
+ * Suggestions worked out from the statement the cursor is in: whole joins and
+ * their conditions from the foreign keys, and what a GROUP BY still has to name.
+ * They come before the names autocomplete offers there.
+ */
+function statementCompletions(
+  connectionId: string,
+  schemas: Record<string, SchemaState>,
+  database: string | null,
+  backslashEscapes: boolean,
+) {
+  return (context: CompletionContext): CompletionResult | null => {
+    const range = statementRangeAt(context.state, context.pos)
+    const start = range ? Math.min(range.from, context.pos) : 0
+    const text = context.state.sliceDoc(start, context.pos)
+    // A database the statement names tables in is read, for the keys of its tables to be known next time.
+    for (const named of databasesNamed(text, backslashEscapes)) {
+      if (!schemas[named]) void useStore.getState().loadSchema(connectionId, named)
+    }
+    const found = completeStatement(text, { database, schemas }, backslashEscapes)
+    if (!found) return null
+    return {
+      from: start + found.from,
+      options: found.options.map(({ kind, label, detail, boost }) => ({ label, detail, boost, type: COMPLETION_TYPES[kind] })),
+      validFor: /^[\w$]*$/,
+    }
+  }
+}
+
+function sqlSupport(
+  schema: SQLNamespace,
+  database: string | null,
+  backslashEscapes: boolean,
+  fromStatement?: ReturnType<typeof statementCompletions>,
+) {
+  const support = sql({
     dialect: dialectFor(backslashEscapes),
     schema,
     defaultSchema: database ?? undefined,
     upperCaseKeywords: true,
   })
+  return fromStatement ? [support, support.language.data.of({ autocomplete: fromStatement })] : support
 }
 
 function createState(doc: string): EditorState {
@@ -249,8 +294,9 @@ export function SqlEditor({ tab }: { tab: Tab }) {
 
   // Keep autocomplete in step with the schema and the selected database, and the reading of strings with the session.
   useEffect(() => {
-    view?.dispatch({ effects: sqlLanguage.reconfigure(sqlSupport(schema, tab.database, backslashEscapes)) })
-  }, [schema, tab.database, tab.id, backslashEscapes])
+    const fromStatement = statementCompletions(tab.connectionId, schemas ?? {}, tab.database, backslashEscapes)
+    view?.dispatch({ effects: sqlLanguage.reconfigure(sqlSupport(schema, tab.database, backslashEscapes, fromStatement)) })
+  }, [schema, schemas, tab.connectionId, tab.database, tab.id, backslashEscapes])
 
   // Forget the editor state of tabs that were closed.
   useEffect(() => {
