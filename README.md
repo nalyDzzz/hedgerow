@@ -20,8 +20,15 @@ be added without touching the UI.
 - Saved connections, with passwords encrypted by the operating system's keychain
 - Encrypted connections, on by default. A connection can also verify who the server is, against the public
   certificate authorities or a certificate file of your own, as hosted databases need
-- A schema tree: databases, tables, views, columns and keys. Type in the box above it (Ctrl+P, ⌘P on a Mac)
-  to narrow it to the tables whose names hold what you typed, and open one with the arrow keys and Enter
+- A schema tree: databases, tables, views, columns and keys, and each database's stored procedures,
+  functions, triggers and events. Type in the box above it (Ctrl+P, ⌘P on a Mac) to narrow it to the tables
+  and stored programs whose names hold what you typed, and open one with the arrow keys and Enter
+- Change a stored procedure, function, trigger or event: double-click it in the tree, and a tab opens with
+  the statements that make it again as it is. MySQL cannot change one in place, so the tab drops it and
+  makes it again, with the name in full so that it lands where it was. A comment above says what else to
+  know first, such as a definer this user cannot make it for, or an sql_mode other than the connection's.
+  Right-click a procedure or a function to run it: a tab opens with a call that has the name of each
+  parameter where its value goes, and fails until values are put in. Drop asks first, as it does for a table
 - A SQL editor with MySQL syntax, schema-aware autocomplete and multiple tabs
 - Query tabs that outlast the app: close Hedgerow, or let it restart for an update, and the tabs come back with
   their SQL, on the same connections and databases. Results are not kept, and a tab that comes back has run
@@ -139,7 +146,8 @@ docker exec -i hedgerow-mysql-dev mysql -uroot -pdevpass < dev/sample-data.sql
 ```
 
 Then add a connection to `127.0.0.1`, port `3307`, user `root`, password `devpass`. The sample data is a
-small shop: customers, products and 2,500 orders with JSON columns.
+small shop: customers, products and 2,500 orders with JSON columns, two stored procedures, a function,
+a trigger and an event that is switched off.
 
 ### Build an installer
 
