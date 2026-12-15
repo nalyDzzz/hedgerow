@@ -3,16 +3,18 @@
  * by forwarding each call to the main process.
  */
 import type {
+  DatabaseInfo,
   DriverId,
   EditRequest,
   ExecuteOptions,
+  ProgramRef,
+  ProgramScript,
   RowCount,
   SaveResult,
   SchemaChange,
   SchemaPlan,
   StatementResult,
   TableDesign,
-  TableInfo,
   TableRef,
   TableView,
   TlsMode,
@@ -165,7 +167,7 @@ export interface AppApi {
     /** False once the session's connection has failed. A new one has to be opened to carry on. */
     usable(sessionId: string): Promise<boolean>
     listDatabases(sessionId: string): Promise<string[]>
-    describeDatabase(sessionId: string, database: string): Promise<TableInfo[]>
+    describeDatabase(sessionId: string, database: string): Promise<DatabaseInfo>
     setDatabase(sessionId: string, database: string): Promise<void>
     execute(sessionId: string, sql: string, options: ExecuteOptions): Promise<StatementResult>
     /** How many rows a statement whose result is `pageable` returns with no row limit. Runs it again; `cancel` stops it. */
@@ -183,6 +185,10 @@ export interface AppApi {
     describeTable(sessionId: string, table: TableRef): Promise<TableDesign>
     /** The statements that would make a change to a table, with what they lose. Nothing is run. */
     planSchemaChange(sessionId: string, change: SchemaChange): Promise<SchemaPlan>
+    /** The statements that make a procedure, function, trigger or event again as it is, to be changed in a tab. Nothing is run. */
+    programSource(sessionId: string, program: ProgramRef): Promise<ProgramScript>
+    /** The statements that run a procedure or a function, with a placeholder for each value. Nothing is run. */
+    programCall(sessionId: string, program: ProgramRef): Promise<ProgramScript>
   }
   updates: {
     /** The version that is running. */
@@ -260,6 +266,8 @@ export const API_CHANNELS = [
   'sessions:applyEdits',
   'sessions:describeTable',
   'sessions:planSchemaChange',
+  'sessions:programSource',
+  'sessions:programCall',
   'updates:current',
   'updates:check',
   'updates:download',

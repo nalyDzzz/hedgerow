@@ -7,11 +7,17 @@ import type {
   ColumnInfo,
   ColumnKind,
   ConnectionParams,
+  DatabaseInfo,
   Driver,
   DriverSession,
   EditRequest,
   ExecuteOptions,
+  ParameterInfo,
+  ProgramInfo,
+  ProgramRef,
+  ProgramScript,
   ResultColumn,
+  RoutineInfo,
   ResultEditing,
   RowCount,
   RowsResult,
@@ -27,6 +33,7 @@ import type {
 } from '@shared/driver'
 import { DriverError } from '../error'
 import { parseCreateTable, renamesColumns, schemaPlan } from './ddl'
+import { PROGRAM_WORD, callScript, definerOf, eventSchedule, quoteProgram, sourceScript, type SourceContext } from './programs'
 import {
   changedView,
   editStatements,
@@ -398,6 +405,21 @@ function repeatsKey(rows: CellValue[][], key: number[]): boolean {
   return false
 }
 
+function toParameter(name: unknown, mode: unknown, dataType: unknown): ParameterInfo {
+  return {
+    name: String(name),
+    // A function's parameters have no mode, and they are all for passing a value in.
+    mode: lowerOneOf(mode, ['in', 'out', 'inout'] as const) ?? 'in',
+    dataType: String(dataType ?? ''),
+  }
+}
+
+/** A word the server wrote in capitals, in lower case, when it is one of `words`. */
+function lowerOneOf<T extends string>(value: unknown, words: readonly T[]): T | undefined {
+  const lower = String(value ?? '').toLowerCase()
+  return words.find((word) => word === lower)
+}
+
 function nameList(names: string[]): string {
   const quoted = names.map((name) => `\`${name}\``)
   return quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}` : quoted.join('')
@@ -472,7 +494,7 @@ class MysqlSession implements DriverSession {
     return rows.map((row) => String(row[0]))
   }
 
-  async describeDatabase(database: string): Promise<TableInfo[]> {
+  async describeDatabase(database: string): Promise<DatabaseInfo> {
     const tableRows = await this.internalQuery(
       `SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES
        WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME`,
@@ -502,7 +524,74 @@ class MysqlSession implements DriverSession {
       }
       tables.get(String(table))?.columns.push(column)
     }
-    return [...tables.values()]
+    return { tables: [...tables.values()], programs: await this.describePrograms(database) }
+  }
+
+  /**
+   * The procedures, functions, triggers and events of a database. A server that
+   * does not keep them where MySQL does has none to show, and the tables are
+   * shown all the same.
+   */
+  private async describePrograms(database: string): Promise<ProgramInfo[]> {
+    const read = (sql: string) => this.internalQuery(sql, [database]).catch((): unknown[][] => [])
+    const routineRows = await read(
+      `SELECT r.ROUTINE_NAME, r.ROUTINE_TYPE, r.DTD_IDENTIFIER, r.ROUTINE_COMMENT,
+              p.PARAMETER_NAME, p.PARAMETER_MODE, p.DTD_IDENTIFIER
+       FROM information_schema.ROUTINES r
+       LEFT JOIN information_schema.PARAMETERS p
+         ON p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME
+        AND p.ROUTINE_TYPE = r.ROUTINE_TYPE AND p.ORDINAL_POSITION > 0
+       WHERE r.ROUTINE_SCHEMA = ? AND r.ROUTINE_TYPE IN ('PROCEDURE', 'FUNCTION')
+       ORDER BY r.ROUTINE_NAME, r.ROUTINE_TYPE, p.ORDINAL_POSITION`,
+    )
+    const triggerRows = await read(
+      `SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION
+       FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? ORDER BY TRIGGER_NAME`,
+    )
+    const eventRows = await read(
+      `SELECT EVENT_NAME, EVENT_TYPE, EXECUTE_AT, INTERVAL_VALUE, INTERVAL_FIELD, STATUS, EVENT_COMMENT
+       FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ? ORDER BY EVENT_NAME`,
+    )
+
+    const programs: ProgramInfo[] = []
+    // One row per parameter, so a routine's rows follow each other.
+    const routines = new Map<string, RoutineInfo>()
+    for (const [name, type, returns, comment, parameter, mode, dataType] of routineRows) {
+      const kind = String(type).toUpperCase() === 'FUNCTION' ? 'function' : 'procedure'
+      const key = JSON.stringify([kind, String(name)])
+      let routine = routines.get(key)
+      if (!routine) {
+        routine = {
+          kind,
+          name: String(name),
+          parameters: [],
+          ...(kind === 'function' && returns != null ? { returns: String(returns) } : {}),
+          comment: comment == null ? '' : String(comment),
+        }
+        routines.set(key, routine)
+        programs.push(routine)
+      }
+      if (parameter != null) routine.parameters.push(toParameter(parameter, mode, dataType))
+    }
+    for (const [name, table, timing, event] of triggerRows) {
+      programs.push({
+        kind: 'trigger',
+        name: String(name),
+        table: String(table),
+        timing: String(timing).toLowerCase() === 'after' ? 'after' : 'before',
+        event: lowerOneOf(event, ['insert', 'update', 'delete'] as const) ?? 'insert',
+      })
+    }
+    for (const [name, type, at, every, unit, status, comment] of eventRows) {
+      programs.push({
+        kind: 'event',
+        name: String(name),
+        schedule: eventSchedule(String(type), at, every, unit),
+        enabled: String(status).toUpperCase() === 'ENABLED',
+        comment: comment == null ? '' : String(comment),
+      })
+    }
+    return programs
   }
 
   async setDatabase(database: string): Promise<void> {
@@ -880,6 +969,83 @@ class MysqlSession implements DriverSession {
 
   async planSchemaChange(change: SchemaChange): Promise<SchemaPlan> {
     return schemaPlan(change, { mode: await this.sqlMode(), renamesColumns: renamesColumns(this.serverVersion) })
+  }
+
+  async programSource(program: ProgramRef): Promise<ProgramScript> {
+    const rows = await this.internalQuery(`SHOW CREATE ${PROGRAM_WORD[program.kind]} ${quoteProgram(program)}`)
+    const answer = rows[0] ?? []
+    // An event's answer has its time zone between its sql_mode and its definition.
+    const definition = answer[program.kind === 'event' ? 3 : 2]
+    // The server lists a routine to users who may run it, and shows how it is defined only to some of them.
+    if (typeof definition !== 'string') {
+      throw new DriverError(
+        `The server does not show this user how \`${program.name}\` is defined. It shows that to the ` +
+          `${program.kind}'s definer, and to users with the SHOW_ROUTINE privilege.`,
+        'NO_DEFINITION',
+      )
+    }
+    const [[sqlMode, timeZone, user] = []] = await this.internalQuery(
+      'SELECT @@SESSION.sql_mode, @@SESSION.time_zone, CURRENT_USER()',
+    )
+    const context: SourceContext = {
+      sqlMode: { program: String(answer[1] ?? ''), session: String(sqlMode ?? '') },
+      mode: await this.sqlMode(),
+    }
+    if (program.kind === 'event') context.timeZone = { program: String(answer[2] ?? ''), session: String(timeZone ?? '') }
+    const definer = definerOf(definition)
+    if (definer && definer !== String(user) && !(await this.mayNameDefiner(String(user)))) context.foreignDefiner = definer
+    if (program.kind === 'trigger') {
+      const [[table, timing, event, later] = []] = await this.internalQuery(
+        `SELECT t.EVENT_OBJECT_TABLE, t.ACTION_TIMING, t.EVENT_MANIPULATION,
+                (SELECT COUNT(*) FROM information_schema.TRIGGERS o
+                 WHERE o.TRIGGER_SCHEMA = t.TRIGGER_SCHEMA AND o.EVENT_OBJECT_TABLE = t.EVENT_OBJECT_TABLE
+                   AND o.ACTION_TIMING = t.ACTION_TIMING AND o.EVENT_MANIPULATION = t.EVENT_MANIPULATION
+                   AND o.ACTION_ORDER > t.ACTION_ORDER)
+         FROM information_schema.TRIGGERS t WHERE t.TRIGGER_SCHEMA = ? AND t.TRIGGER_NAME = ?`,
+        [program.database, program.name],
+      )
+      const change = lowerOneOf(event, ['insert', 'update', 'delete'] as const)
+      if (Number(later) > 0 && change) {
+        context.triggersAfter = {
+          table: String(table),
+          timing: String(timing).toLowerCase() === 'after' ? 'after' : 'before',
+          event: change,
+        }
+      }
+    }
+    return sourceScript(program, definition, context)
+  }
+
+  /**
+   * Whether the user this session signs in as may make a program with someone
+   * else as its definer. A privilege that comes through a role is not seen here.
+   */
+  private async mayNameDefiner(user: string): Promise<boolean> {
+    const at = user.lastIndexOf('@')
+    if (at < 0) return false
+    const grantee = `'${user.slice(0, at)}'@'${user.slice(at + 1)}'`
+    const rows = await this.internalQuery(
+      `SELECT 1 FROM information_schema.USER_PRIVILEGES
+       WHERE GRANTEE = ? AND PRIVILEGE_TYPE IN ('SET_ANY_DEFINER', 'SET_USER_ID', 'SUPER') LIMIT 1`,
+      [grantee],
+    ).catch((): unknown[][] => [])
+    return rows.length > 0
+  }
+
+  async programCall(program: ProgramRef): Promise<ProgramScript> {
+    if (program.kind !== 'procedure' && program.kind !== 'function') {
+      throw new DriverError('Only a procedure or a function can be run. A trigger or an event runs by itself.', 'NOT_A_ROUTINE')
+    }
+    const rows = await this.internalQuery(
+      `SELECT PARAMETER_NAME, PARAMETER_MODE, DTD_IDENTIFIER FROM information_schema.PARAMETERS
+       WHERE SPECIFIC_SCHEMA = ? AND SPECIFIC_NAME = ? AND ROUTINE_TYPE = ? AND ORDINAL_POSITION > 0
+       ORDER BY ORDINAL_POSITION`,
+      [program.database, program.name, PROGRAM_WORD[program.kind]],
+    )
+    return callScript(
+      program,
+      rows.map(([name, mode, dataType]) => toParameter(name, mode, dataType)),
+    )
   }
 
   async close(): Promise<void> {

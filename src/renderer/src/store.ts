@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { ConnectionInput, KeptTabs, RanStatement, SavedConnection } from '@shared/api'
 import type {
   CellValue,
+  DatabaseInfo,
   RowChange,
   RowsResult,
   SaveResult,
@@ -9,7 +10,6 @@ import type {
   SchemaPlan,
   StatementResult,
   TableDesign,
-  TableInfo,
   TableRef,
   TableView,
   ViewChange,
@@ -22,11 +22,14 @@ import { changesSchema } from './lib/sql'
 
 const api = window.api
 
-export interface SchemaState {
+/** A database as the tree has read it. While it is read again, it shows what it held before. */
+export interface SchemaState extends DatabaseInfo {
   status: 'loading' | 'ready' | 'failed'
-  tables: TableInfo[]
   error?: string
 }
+
+/** What the tree shows of a database before it has been read. */
+const NOTHING_READ: DatabaseInfo = { tables: [], programs: [] }
 
 /** A saved connection that is open right now. */
 export interface LiveConnection {
@@ -903,12 +906,12 @@ export const useStore = create<State>()((set, get) => {
       }
 
       schemaReads.set(read, sessionId)
-      setSchema({ status: 'loading', tables: current?.tables ?? [] })
+      setSchema({ ...(current ?? NOTHING_READ), status: 'loading', error: undefined })
       try {
-        const tables = await api.sessions.describeDatabase(sessionId, database)
-        setSchema({ status: 'ready', tables })
+        const info = await api.sessions.describeDatabase(sessionId, database)
+        setSchema({ ...info, status: 'ready' })
       } catch (error) {
-        setSchema({ status: 'failed', tables: [], error: message(error) })
+        setSchema({ ...NOTHING_READ, status: 'failed', error: message(error) })
       } finally {
         if (schemaReads.get(read) === sessionId) schemaReads.delete(read)
       }

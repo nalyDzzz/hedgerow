@@ -29,6 +29,7 @@ import type {
   TableRef,
 } from '@shared/driver'
 import { DriverError } from '../error'
+import { dropProgramPlan } from './programs'
 import { quoteIdentifier, quoteString, quoteTable, type SqlMode } from './sql'
 
 /** What a statement has to be written for: how the session reads a string, and what the server can do. */
@@ -1015,5 +1016,7 @@ export function schemaPlan(change: SchemaChange, context: DdlContext): SchemaPla
             statements: [`DROP TABLE ${quoteTable(change.table)}`],
             warnings: [`\`${change.table.table}\` is deleted with every row in it, and that cannot be undone.`],
           }
+    case 'dropProgram':
+      return dropProgramPlan(change.program)
   }
 }
