@@ -215,12 +215,21 @@ function ImportForm({ target, file, place, another, onRunning, onClose }: Import
   const parsed = useMemo(() => parseCsv(text, { delimiter, quote, nullText }), [text, delimiter, quote, nullText])
   const uneven = useMemo(() => unevenLines(parsed), [parsed])
   const names = useMemo(() => columnNames(parsed.rows[0] ?? [], header), [parsed, header])
+  /**
+   * The file's columns as its first row writes them, when it names them. A
+   * table's columns are matched against these, not against the names made fit
+   * for a new table: `order.id` and `order_id` are two columns, not one.
+   */
+  const headers = useMemo(
+    () => (header ? names.map((_, at) => (parsed.rows[0]?.[at] ?? '').trim()) : []),
+    [parsed, header, names],
+  )
   const data = useMemo(
     () => (header ? { rows: parsed.rows.slice(1), lines: parsed.lines.slice(1) } : parsed),
     [parsed, header],
   )
   /** The file's columns as it names them. What was changed for each is kept while they stay the same. */
-  const shape = names.join('\u0000')
+  const shape = JSON.stringify(header ? headers : names)
 
   // Into a new table: which columns it gets, what they are called and their types.
   const guessed = useMemo(
@@ -256,8 +265,8 @@ function ImportForm({ target, file, place, another, onRunning, onClose }: Import
     [described],
   )
   const matched = useMemo(
-    () => matchColumns(names, writable.map((column) => column.name), header),
-    [names, writable, header],
+    () => matchColumns(header ? headers : names, writable.map((column) => column.name), header),
+    [names, headers, writable, header],
   )
   /** Null for a column of the file that goes nowhere; undefined for one whose place was not changed here. */
   const [targets, setTargets] = useState<{ shape: string; to: (string | null | undefined)[] }>({ shape: '', to: [] })
@@ -532,7 +541,7 @@ function ImportForm({ target, file, place, another, onRunning, onClose }: Import
                 </th>
                 {names.map((name, at) => {
                   const off = creating ? !columns[at].include : destinations[at] === null
-                  const label = header ? name : `Column ${at + 1}`
+                  const label = (header ? headers[at] : '') || (header ? name : `Column ${at + 1}`)
                   return (
                     <th
                       key={at}

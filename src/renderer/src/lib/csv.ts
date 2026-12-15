@@ -252,7 +252,9 @@ export function columnNames(first: (string | null)[], header: boolean): string[]
 /**
  * Which of a table's columns each of a file's columns goes into: the one of
  * the same name, in any case, when the file names its columns and any name
- * matches; else the one in the same place. Null for a file column that goes nowhere.
+ * matches; else the one in the same place. Null for a file column that goes
+ * nowhere. The file's names are taken as it writes them, not as `columnNames`
+ * makes them fit for a new table, so that two columns it tells apart stay apart.
  */
 export function matchColumns(fileColumns: string[], tableColumns: string[], byName: boolean): (string | null)[] {
   const byLowerName = new Map(tableColumns.map((name) => [name.toLowerCase(), name]))
