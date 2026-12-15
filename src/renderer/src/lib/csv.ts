@@ -257,6 +257,20 @@ function digits(number: string): { whole: number; fraction: number } {
   return { whole: whole.replace(/^0+/, '').length, fraction: fraction.length }
 }
 
+/**
+ * The largest of some numbers, or `floor` when there are none. A column can
+ * hold more values than `Math.max` takes as arguments, so they are not spread into it.
+ */
+function largest(values: (string | null)[], measure: (value: string) => number, floor = -Infinity): number {
+  let most = floor
+  for (const value of values) {
+    if (value === null) continue
+    const size = measure(value)
+    if (size > most) most = size
+  }
+  return most
+}
+
 const INT_RANGE = [-(2n ** 31n), 2n ** 31n - 1n]
 const BIGINT_RANGE = [-(2n ** 63n), 2n ** 63n - 1n]
 
@@ -278,31 +292,30 @@ export function guessType(values: (string | null)[]): string {
     const within = ([low, high]: bigint[]) => values.every((value) => value >= low && value <= high)
     if (within(INT_RANGE)) return 'int'
     if (within(BIGINT_RANGE)) return 'bigint'
-    const width = Math.max(...numbers.map((value) => digits(value).whole))
+    const width = largest(numbers, (value) => digits(value).whole)
     return width <= 65 ? `decimal(${width},0)` : 'text'
   }
   if (numbers.every((value) => (INTEGER.test(value) || DECIMAL.test(value)) && !leadingZero(value))) {
-    const widths = numbers.map(digits)
-    const scale = Math.max(...widths.map((width) => width.fraction))
-    const precision = Math.max(...widths.map((width) => width.whole)) + scale
+    const scale = largest(numbers, (value) => digits(value).fraction)
+    const precision = largest(numbers, (value) => digits(value).whole) + scale
     return precision <= 65 && scale <= 30 ? `decimal(${Math.max(precision, 1)},${scale})` : 'double'
   }
   if (numbers.every((value) => (INTEGER.test(value) || DECIMAL.test(value) || FLOAT.test(value)) && !leadingZero(value))) {
     return 'double'
   }
 
-  const fraction = (pattern: RegExp) => Math.max(0, ...present.map((value) => pattern.exec(value)?.[1]?.length ?? 0))
+  const fraction = (pattern: RegExp) => largest(present, (value) => pattern.exec(value)?.[1]?.length ?? 0, 0)
   const precise = (type: string, places: number) => (places > 0 ? `${type}(${places})` : type)
   if (every((value) => DATE.test(value))) return 'date'
   if (every((value) => DATE.test(value) || DATETIME.test(value))) return precise('datetime', fraction(DATETIME))
   if (every((value) => TIME.test(value))) return precise('time', fraction(TIME))
   if (every(looksLikeJson)) return 'json'
   if (every((value) => HEX.test(value))) {
-    const bytes = Math.max(...present.map((value) => (value.length - 2) / 2))
+    const bytes = largest(present, (value) => (value.length - 2) / 2)
     return bytes <= 8000 ? `varbinary(${Math.max(bytes, 1)})` : 'longblob'
   }
   // A character can take four bytes, and TEXT holds 65,535 of them.
-  const longest = Math.max(...present.map((value) => [...value].length))
+  const longest = largest(present, (value) => [...value].length)
   if (longest <= 255) return 'varchar(255)'
   if (longest <= 16_383) return 'text'
   if (longest <= 4_194_303) return 'mediumtext'
