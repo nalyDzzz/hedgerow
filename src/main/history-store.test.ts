@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { RanStatement } from '@shared/api'
-import { HISTORY_SIZE, HistoryStore, LONGEST_STATEMENT } from './history-store'
+import { drivers } from '../drivers'
+import { HISTORY_SIZE, HistoryStore, LONGEST_STATEMENT, withoutPasswords } from './history-store'
 
 function ran(sql: string, more: Partial<RanStatement> = {}): RanStatement {
   return { connectionId: 'local', database: 'shop', sql, durationMs: 1.5, failed: false, ...more }
@@ -22,9 +23,9 @@ describe('query history', () => {
     const { entries, total } = store.list('local', '', 100)
     expect(total).toBe(3)
     expect(entries.map(({ id: _, ...entry }) => entry)).toEqual([
-      { connectionId: 'local', database: null, sql: 'USE mysql', ranAt: 2_000, durationMs: 1.5, failed: false },
-      { connectionId: 'local', database: 'shop', sql: 'SELECT nope', ranAt: 1_000, durationMs: 0.25, failed: true },
-      { connectionId: 'local', database: 'shop', sql: 'SELECT 1', ranAt: 1_000, durationMs: 1.5, failed: false },
+      { connectionId: 'local', database: null, sql: 'USE mysql', ranAt: 2_000, durationMs: 1.5, failed: false, explainAnalyze: false },
+      { connectionId: 'local', database: 'shop', sql: 'SELECT nope', ranAt: 1_000, durationMs: 0.25, failed: true, explainAnalyze: false },
+      { connectionId: 'local', database: 'shop', sql: 'SELECT 1', ranAt: 1_000, durationMs: 1.5, failed: false, explainAnalyze: false },
     ])
   })
 
@@ -105,11 +106,81 @@ describe('query history', () => {
     expect(sqlOf(store, 'staging')).toEqual(['SELECT 3'])
   })
 
+  it('marks a statement Explain Analyze ran, and lists it apart from running the same statement', () => {
+    const store = new HistoryStore(new DatabaseSync(':memory:'))
+    store.record([ran('SELECT 1'), ran('SELECT 1', { explainAnalyze: true })], 1_000)
+    store.record([ran('SELECT 1', { explainAnalyze: true, failed: true })], 2_000)
+    expect(store.list('local', '', 100).entries.map((entry) => [entry.sql, entry.explainAnalyze, entry.ranAt])).toEqual([
+      ['SELECT 1', true, 2_000],
+      ['SELECT 1', false, 1_000],
+    ])
+  })
+
+  it('adds the mark to a history kept before there was one', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(`
+      CREATE TABLE history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id TEXT NOT NULL, database TEXT, sql TEXT NOT NULL,
+        ran_at INTEGER NOT NULL, duration_ms REAL NOT NULL, failed INTEGER NOT NULL
+      );
+      INSERT INTO history (connection_id, database, sql, ran_at, duration_ms, failed) VALUES ('local', 'shop', 'SELECT 1', 1, 2, 0);
+    `)
+    const store = new HistoryStore(db)
+    store.record([ran('SELECT 2', { explainAnalyze: true })], 5)
+    expect(store.list('local', '', 100).entries.map((entry) => [entry.sql, entry.explainAnalyze])).toEqual([
+      ['SELECT 2', true],
+      ['SELECT 1', false],
+    ])
+  })
+
   it('keeps nothing from a batch that holds something that is not a statement', () => {
     const store = new HistoryStore(new DatabaseSync(':memory:'))
     const broken = [ran('SELECT 1'), { ...ran('SELECT 2'), failed: 'no' }] as unknown as RanStatement[]
     expect(() => store.record(broken)).toThrow()
     expect(() => store.record('SELECT 1' as unknown as RanStatement[])).toThrow()
     expect(sqlOf(store)).toEqual([])
+  })
+})
+
+describe('statements that carry a password', () => {
+  const mysql = (driver: string, statements: string[]) => drivers[driver as 'mysql'].checkStatements(statements)
+  const driverOf = (connectionId: string) => (connectionId === 'gone' ? undefined : 'mysql' as const)
+
+  it('are left out of the history, so the password is nowhere in the file', async () => {
+    const db = new DatabaseSync(':memory:')
+    const store = new HistoryStore(db)
+    const statements = [
+      ran("CREATE USER 'a'@'%' IDENTIFIED BY 'secret'"),
+      ran("ALTER USER 'a'@'%' IDENTIFIED BY 'secret'"),
+      ran("SET PASSWORD FOR 'a'@'%' = 'secret'"),
+      ran("CHANGE REPLICATION SOURCE TO SOURCE_USER = 'repl', SOURCE_PASSWORD = 'secret'"),
+      ran("EXPLAIN ANALYZE SELECT 1 FROM users WHERE password = 'secret'", { explainAnalyze: true }),
+      ran("SELECT * FROM notes WHERE body = 'my password is not secret'"),
+      ran('SELECT 1 -- IDENTIFIED BY secret'),
+    ]
+    store.record(await withoutPasswords(statements, driverOf, mysql))
+    expect(sqlOf(store)).toEqual(['SELECT 1 -- IDENTIFIED BY secret', "SELECT * FROM notes WHERE body = 'my password is not secret'"])
+    const everything = JSON.stringify(db.prepare('SELECT * FROM history').all())
+    expect(everything.match(/secret/g)).toHaveLength(2)
+    expect(everything).not.toMatch(/IDENTIFIED BY 'secret'|SOURCE_PASSWORD|SET PASSWORD/)
+  })
+
+  it('are asked about once for each driver, and a statement whose connection is gone is left out', async () => {
+    const check = vi.fn(mysql)
+    const kept = await withoutPasswords([ran('SELECT 1'), ran('SELECT 2', { connectionId: 'gone' }), ran('SELECT 3')], driverOf, check)
+    expect(kept.map((each) => each.sql)).toEqual(['SELECT 1', 'SELECT 3'])
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(check).toHaveBeenCalledWith('mysql', ['SELECT 1', 'SELECT 3'])
+  })
+
+  it('keep everything out when the driver cannot say', async () => {
+    const failing = async () => {
+      throw new Error('The driver host stopped.')
+    }
+    await expect(withoutPasswords([ran('SELECT 1')], driverOf, failing)).rejects.toThrow('The driver host stopped.')
+    // An answer that is missing a statement keeps that statement out.
+    await expect(withoutPasswords([ran('SELECT 1'), ran('SELECT 2')], driverOf, async () => [{}])).resolves.toMatchObject([
+      { sql: 'SELECT 1' },
+    ])
   })
 })

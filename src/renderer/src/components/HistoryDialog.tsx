@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { CircleAlert, LoaderCircle, Trash2 } from 'lucide-react'
+import { CircleAlert, LoaderCircle, Timer, Trash2 } from 'lucide-react'
 import { create } from 'zustand'
 import type { HistoryEntry, HistoryPage } from '@shared/api'
 import { Button } from '@/components/ui/button'
@@ -196,6 +196,15 @@ function HistoryBrowser({ connectionId, onDone }: { connectionId: string; onDone
               <CircleAlert className="size-3.5 shrink-0 text-destructive" aria-label="Failed" />
             ) : (
               <span className="size-3.5 shrink-0" />
+            )}
+            {item.explainAnalyze && (
+              <span
+                className="flex shrink-0 items-center gap-1 rounded-sm border border-border px-1 text-[11px] leading-4 text-muted-foreground"
+                title="Explain Analyze ran this statement to measure it"
+              >
+                <Timer className="size-3" />
+                Explain Analyze
+              </span>
             )}
             <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{oneLine(item.sql)}</span>
             {item.database && <span className="max-w-[140px] shrink-0 truncate text-muted-foreground">{item.database}</span>}

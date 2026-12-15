@@ -101,9 +101,12 @@ export interface RanStatement {
   connectionId: string
   /** The database it ran in. */
   database: string | null
+  /** As it was written, with its parameters such as `${customer}`. The values it ran with are never kept. */
   sql: string
   durationMs: number
   failed: boolean
+  /** True when Explain Analyze ran it, to measure it. A plain Explain runs nothing and is not kept. */
+  explainAnalyze?: boolean
 }
 
 /** A statement in a connection's history. */
@@ -111,6 +114,7 @@ export interface HistoryEntry extends RanStatement {
   id: number
   /** When it last ran, in milliseconds since 1970. */
   ranAt: number
+  explainAnalyze: boolean
 }
 
 /** The newest statements in a history that match a search, and how many match in all. */
@@ -242,7 +246,10 @@ export interface AppApi {
     keep(tabs: KeptTabs): Promise<void>
   }
   history: {
-    /** Puts statements that ran into their connections' history, except where a connection keeps none. */
+    /**
+     * Puts statements that ran into their connections' history, except where a connection keeps none,
+     * and except a statement that carries a password, as its driver reads it.
+     */
     record(statements: RanStatement[]): Promise<void>
     /**
      * A connection's history, newest first: at most `limit` statements, those holding

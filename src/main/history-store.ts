@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { HistoryEntry, HistoryPage, RanStatement } from '@shared/api'
+import type { DriverId, StatementCheck } from '@shared/driver'
 
 /** How many statements a connection's history holds. The oldest go first. */
 export const HISTORY_SIZE = 5_000
@@ -14,6 +15,7 @@ interface Row {
   ran_at: number
   duration_ms: number
   failed: number
+  explain_analyze: number
 }
 
 /** Throws unless `value` is a statement as the renderer sends it, and gives back only the fields that are kept. */
@@ -26,6 +28,7 @@ function ranStatement(value: unknown): RanStatement {
     typeof ran.sql !== 'string' ||
     typeof ran.durationMs !== 'number' ||
     typeof ran.failed !== 'boolean' ||
+    !(ran.explainAnalyze === undefined || typeof ran.explainAnalyze === 'boolean') ||
     !(ran.database === null || typeof ran.database === 'string')
   ) {
     throw new Error('A statement to keep in the history is missing a field.')
@@ -36,7 +39,37 @@ function ranStatement(value: unknown): RanStatement {
     sql: ran.sql,
     durationMs: Number.isFinite(ran.durationMs) ? ran.durationMs : 0,
     failed: ran.failed,
+    explainAnalyze: ran.explainAnalyze === true,
   }
+}
+
+/**
+ * The statements that may be kept: those whose driver finds no password in them, such as
+ * `CREATE USER ... IDENTIFIED BY '...'` has. Such a statement is left out whole rather than
+ * kept with the password hidden, which a mistake in the quoting could give away. A statement
+ * whose connection has no driver any more is left out too. Rejects when a driver cannot say,
+ * so that nothing is kept that was not looked at.
+ */
+export async function withoutPasswords(
+  statements: RanStatement[],
+  driverOf: (connectionId: string) => DriverId | undefined,
+  check: (driver: DriverId, statements: string[]) => Promise<StatementCheck[]>,
+): Promise<RanStatement[]> {
+  if (!Array.isArray(statements)) throw new Error('There are no statements to keep.')
+  const all = statements.map(ranStatement)
+  const byDriver = new Map<DriverId, RanStatement[]>()
+  for (const ran of all) {
+    const driver = driverOf(ran.connectionId)
+    if (driver) byDriver.set(driver, [...(byDriver.get(driver) ?? []), ran])
+  }
+  const safe = new Set<RanStatement>()
+  for (const [driver, ran] of byDriver) {
+    const checks = await check(driver, ran.map((each) => each.sql))
+    ran.forEach((each, at) => {
+      if (checks[at] && !checks[at].password) safe.add(each)
+    })
+  }
+  return all.filter((ran) => safe.has(ran))
 }
 
 /** `search` as conditions on the statement: each word it holds has to be in it, in any case. */
@@ -65,10 +98,17 @@ export class HistoryStore {
         sql           TEXT NOT NULL,
         ran_at        INTEGER NOT NULL,
         duration_ms   REAL NOT NULL,
-        failed        INTEGER NOT NULL
+        failed        INTEGER NOT NULL,
+        -- 1 when Explain Analyze ran it.
+        explain_analyze INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS history_by_connection ON history (connection_id, id);
     `)
+    // A history kept by a build from before the column was added.
+    const columns = db.prepare('PRAGMA table_info(history)').all() as unknown as { name: string }[]
+    if (!columns.some((column) => column.name === 'explain_analyze')) {
+      db.exec('ALTER TABLE history ADD COLUMN explain_analyze INTEGER NOT NULL DEFAULT 0')
+    }
   }
 
   /** Keeps statements that ran just now, in the order they ran. */
@@ -79,9 +119,13 @@ export class HistoryStore {
       .filter((ran) => ran.sql.trim() !== '' && ran.sql.length <= LONGEST_STATEMENT)
     if (kept.length === 0) return
 
-    const forget = this.db.prepare('DELETE FROM history WHERE connection_id = ? AND database IS ? AND sql = ?')
+    // Explain Analyze of a statement and running it are listed apart.
+    const forget = this.db.prepare(
+      'DELETE FROM history WHERE connection_id = ? AND database IS ? AND sql = ? AND explain_analyze = ?',
+    )
     const insert = this.db.prepare(
-      'INSERT INTO history (connection_id, database, sql, ran_at, duration_ms, failed) VALUES (?, ?, ?, ?, ?, ?)',
+      `INSERT INTO history (connection_id, database, sql, ran_at, duration_ms, failed, explain_analyze)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     // Everything older than the newest HISTORY_SIZE.
     const trim = this.db.prepare(
@@ -92,8 +136,9 @@ export class HistoryStore {
     this.db.exec('BEGIN')
     try {
       for (const ran of kept) {
-        forget.run(ran.connectionId, ran.database, ran.sql)
-        insert.run(ran.connectionId, ran.database, ran.sql, now, ran.durationMs, ran.failed ? 1 : 0)
+        const analyze = ran.explainAnalyze ? 1 : 0
+        forget.run(ran.connectionId, ran.database, ran.sql, analyze)
+        insert.run(ran.connectionId, ran.database, ran.sql, now, ran.durationMs, ran.failed ? 1 : 0, analyze)
       }
       for (const connectionId of new Set(kept.map((ran) => ran.connectionId))) {
         trim.run(connectionId, connectionId, HISTORY_SIZE)
@@ -135,5 +180,6 @@ function toEntry(row: Row): HistoryEntry {
     ranAt: row.ran_at,
     durationMs: row.duration_ms,
     failed: row.failed !== 0,
+    explainAnalyze: row.explain_analyze !== 0,
   }
 }
