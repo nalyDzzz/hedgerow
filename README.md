@@ -64,7 +64,12 @@ be added without touching the UI.
   The values a tab last ran with are offered again, so another id is one value and Enter, and the editor keeps
   the parameters. Run all asks once for the batch, and Explain and Explain Analyze ask as Run does. A `${...}` in
   a string, a quoted name or a comment is left as it is
-- A mark on a tab that has a transaction open, and a question before closing it rolls the transaction back
+- A mark on a tab that has a transaction open, with Commit and Rollback beside it, and a question before closing
+  it rolls the transaction back
+- Manual commit mode for a tab, from a switch on its toolbar: what changes data stays in a transaction until you
+  press Commit or Rollback. Every session the tab opens is put in that mode first, and one that cannot be is not
+  used. Auto-commit is not turned back on while a transaction is open, since that would commit it. The mode is
+  not kept when the app quits
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
 - Select a block of cells by dragging, with Shift and a click or the arrow keys, whole rows from their
   numbers, or whole columns with Ctrl+click on a header (⌘-click on a Mac). Ctrl+C copies the block as
@@ -85,6 +90,8 @@ be added without touching the UI.
 - A value panel that formats JSON, including JSON stored in text columns, without altering numbers
 - Edit cells, add rows and delete rows in the results grid. Changes are staged, you see the exact SQL before
   it runs, and a save is one transaction that takes effect only if every statement changes exactly one row.
+  While the tab has a transaction open, or is in manual commit mode, a save goes into that transaction instead
+  and is not committed: the grid says so until you commit, and says when it was rolled back.
   A new row sets only the cells you fill in, and leaves the rest to the table's defaults. Tables whose
   engine cannot undo a change, such as MyISAM, are read-only in the grid
 - Create a table or change one without writing the statement by hand: columns, the primary key, indexes and
@@ -103,9 +110,9 @@ be added without touching the UI.
   connection is read-only. What MySQL would let past that is not sent: a statement that turns it off, such as
   `START TRANSACTION READ WRITE`, a prepared statement, or one that acts on the server itself, such as
   `SET GLOBAL`, `KILL` or `FLUSH`. MySQL does not explain a statement that writes in a read-only session, even
-  without running it, so Explain works there only for one that reads. The title bar and the connection's tabs show
-  a lock. A stored procedure can still start a read-write transaction of its own, so for a guarantee, also connect
-  as a user that may only read
+  without running it, so Explain works there only for one that reads. There is nothing to commit, so there is no
+  manual commit mode either. The title bar and the connection's tabs show a lock. A stored procedure can still
+  start a read-write transaction of its own, so for a guarantee, also connect as a user that may only read
 - A notice when a newer version is out. On Windows and Linux it downloads the update, checks it, and
   installs it when you say so
 - Light and dark themes
@@ -281,11 +288,11 @@ A driver also writes every statement the app generates, because each database qu
 own way, and it decides which results can be edited. It reads the statements a person runs before they are
 sent, too, to say which would change every row of a table, to find their parameters and write values in for
 them, and to say which carry a password, which the history leaves out. It opens a session read-only when the
-connection is, and refuses before sending the statements its database would let past that.
-`src/drivers/mysql/sql.ts` is where MySQL's statements
-for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and writes the
-statements that change one. Plans are the driver's too: `src/drivers/mysql/explain.ts` reads MySQL's answer
-to `EXPLAIN` into the small plan type the UI shows, so the UI never reads a database's own format.
+connection is, and refuses before sending the statements its database would let past that. It commits, rolls back and turns auto-commit off and on when asked, and a save
+made while a transaction is open goes into it without committing it. `src/drivers/mysql/sql.ts` is where
+MySQL's statements for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and
+writes the statements that change one. Plans are the driver's too: `src/drivers/mysql/explain.ts` reads
+MySQL's answer to `EXPLAIN` into the small plan type the UI shows, so the UI never reads a database's own format.
 
 ## License
 
