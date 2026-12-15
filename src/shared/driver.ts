@@ -482,7 +482,7 @@ export interface ImportRows {
   rows: (string | null)[][]
 }
 
-/** What adding rows from a file did. When it is not `ok`, none of the rows it was given were added. */
+/** What adding rows from a file did. When it is not `ok`, none of the rows it was given were added, unless `notUndone` says otherwise. */
 export type ImportOutcome =
   | { ok: true; inserted: number }
   | {
@@ -495,6 +495,8 @@ export type ImportOutcome =
       code?: string
       /** True when the connection failed. The session cannot be used again. */
       connectionLost?: boolean
+      /** Present when the table could not take back what was added, saying what stays, in words fit to show a person as-is. */
+      notUndone?: string
     }
 
 export interface ColumnInfo {
