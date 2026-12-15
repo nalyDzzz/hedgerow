@@ -117,6 +117,12 @@ be added without touching the UI.
   foreign keys. Right-click a table or a database in the tree. The exact statement is shown as you edit, and
   anything that would lose data is called out before it runs. A change to a table is one statement wherever
   MySQL allows it, so it happens whole or not at all. Rename, empty and drop a table from the same menu
+- A diagram of a database's tables and the foreign keys between them: right-click a database in the tree and
+  choose **Show diagram**, or a table for it and the tables it is linked to. Each table is a box of its
+  columns with the primary key marked, and each foreign key an arrow to the table it points at, dashed when the
+  key accepts NULL. Drag the boxes, scroll to zoom, and double-click a table to add the tables it is linked to.
+  A database of more than 60 tables starts from the table with the most links. **Export** copies the diagram
+  as Mermaid, which GitHub draws in a README or an issue, or as a picture, and saves it as PNG or SVG
 - Filter and sort a table without rewriting the query: type a condition and an order above the grid, click a
   column header, or right-click a cell to keep or leave out its value. The database does the filtering, and
   the editor shows the statement that ran
