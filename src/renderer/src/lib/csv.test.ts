@@ -181,6 +181,13 @@ describe('guessing a type', () => {
     expect(guessType(['1e3', '2.5'])).toBe('double')
   })
 
+  it('takes numbers wider than a DECIMAL holds for text, so that no digit is rounded away', () => {
+    expect(guessType(['0.1234567890123456789012345678901'])).toBe('varchar(255)')
+    expect(guessType([`${'9'.repeat(60)}.${'1'.repeat(6)}`, '1.5'])).toBe('varchar(255)')
+    expect(guessType(['9'.repeat(66)])).toBe('varchar(255)')
+    expect(guessType(['9'.repeat(300)])).toBe('text')
+  })
+
   it('takes numbers with a zero in front for text, so a postcode keeps it', () => {
     expect(guessType(['01234', '98765'])).toBe('varchar(255)')
   })

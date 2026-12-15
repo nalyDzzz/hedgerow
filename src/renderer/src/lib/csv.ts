@@ -304,7 +304,8 @@ const BIGINT_RANGE = [-(2n ** 63n), 2n ** 63n - 1n]
  * A MySQL type that holds every value of a column read from a file, for a new
  * table: a whole number type, a DECIMAL as wide as the widest number, a date,
  * a time, JSON, bytes written in hex, or text. Numbers with a zero in front
- * are taken for text, so that a postcode keeps its zero. NULLs say nothing
+ * are taken for text, so that a postcode keeps its zero, and so are numbers
+ * wider than a DECIMAL holds, so that every digit is kept. NULLs say nothing
  * about the type, and a column of nothing else is text.
  */
 export function guessType(values: (string | null)[]): string {
@@ -319,12 +320,13 @@ export function guessType(values: (string | null)[]): string {
     if (within(INT_RANGE)) return 'int'
     if (within(BIGINT_RANGE)) return 'bigint'
     const width = largest(numbers, (value) => digits(value).whole)
-    return width <= 65 ? `decimal(${width},0)` : 'text'
+    return width <= 65 ? `decimal(${width},0)` : textType(present)
   }
   if (numbers.every((value) => (INTEGER.test(value) || DECIMAL.test(value)) && !leadingZero(value))) {
     const scale = largest(numbers, (value) => digits(value).fraction)
     const precision = largest(numbers, (value) => digits(value).whole) + scale
-    return precision <= 65 && scale <= 30 ? `decimal(${Math.max(precision, 1)},${scale})` : 'double'
+    // A DOUBLE would round the digits a DECIMAL cannot hold, and the server would not say so.
+    return precision <= 65 && scale <= 30 ? `decimal(${Math.max(precision, 1)},${scale})` : textType(present)
   }
   if (numbers.every((value) => (INTEGER.test(value) || DECIMAL.test(value) || FLOAT.test(value)) && !leadingZero(value))) {
     return 'double'
@@ -340,6 +342,11 @@ export function guessType(values: (string | null)[]): string {
     const bytes = largest(present, (value) => (value.length - 2) / 2)
     return bytes <= 8000 ? `varbinary(${Math.max(bytes, 1)})` : 'longblob'
   }
+  return textType(present)
+}
+
+/** A text type long enough for the longest value. */
+function textType(present: string[]): string {
   // A character can take four bytes, and TEXT holds 65,535 of them.
   const longest = largest(present, (value) => [...value].length)
   if (longest <= 255) return 'varchar(255)'
