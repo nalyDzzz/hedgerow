@@ -25,6 +25,7 @@ import type {
 } from '@shared/driver'
 import { schemaPlan } from './ddl'
 import { mysqlDriver, tlsOptions } from './index'
+import { VALUE_WORDS } from './programs'
 
 const port = Number(process.env.TEST_MYSQL_PORT)
 const params: ConnectionParams = {
@@ -1852,6 +1853,28 @@ describe.skipIf(!port)('mysql driver', () => {
       })
 
       await expect(session.programCall(ref('trigger', 'products_price_check'))).rejects.toThrow(/runs by itself/)
+    })
+
+    it('writes a call that fails even for a parameter named like a value', async () => {
+      await run(`CREATE PROCEDURE \`${PROGRAMS}\`.nulls(IN \`NULL\` INT, IN \`current_date\` DATE) SELECT \`NULL\`, \`current_date\``)
+      try {
+        const call = await session.programCall(ref('procedure', 'nulls'))
+        expect(call.statements).toEqual([
+          `CALL \`${PROGRAMS}\`.\`nulls\`(\n  \`NULL\` /* int */,\n  \`current_date\` /* date */\n)`,
+        ])
+        expect(await session.execute(call.statements[0], options)).toMatchObject({ kind: 'error', code: 'ER_BAD_FIELD_ERROR' })
+      } finally {
+        await run(`DROP PROCEDURE \`${PROGRAMS}\`.nulls`)
+      }
+    })
+
+    it('knows every word this server reads as a value when it stands alone', async () => {
+      const keywords = rows(await run('SELECT WORD FROM information_schema.KEYWORDS')).rows.map((row) => String(row[0]))
+      const values: string[] = []
+      for (const word of keywords) {
+        if ((await session.execute(`SELECT ${word}`, options)).kind !== 'error') values.push(word)
+      }
+      expect(values.sort()).toEqual([...VALUE_WORDS].sort())
     })
 
     it('drops each kind, and the tree no longer shows it', async () => {

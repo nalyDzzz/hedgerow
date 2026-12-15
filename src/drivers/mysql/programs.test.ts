@@ -188,6 +188,19 @@ describe('the statements that run a procedure or a function', () => {
       'SELECT @`2nd`',
     ])
   })
+
+  it('quotes a name that MySQL would read as a value, so that it still fails until one is put in', () => {
+    const script = callScript(procedure, [
+      parameter('null', 'in', 'int'),
+      parameter('Current_Date', 'inout', 'date'),
+      parameter('nullable', 'in', 'int'),
+    ])
+    expect(script.statements).toEqual([
+      'SET @`Current_Date` = `Current_Date` /* date */',
+      'CALL `shop`.`customer_orders`(\n  `null` /* int */,\n  @`Current_Date` /* INOUT date */,\n  nullable /* int */\n)',
+      'SELECT @`Current_Date`',
+    ])
+  })
 })
 
 describe('the schedule of an event', () => {
