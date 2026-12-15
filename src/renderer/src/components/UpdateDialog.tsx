@@ -16,22 +16,21 @@ function released(date: string | null): string {
 }
 
 /**
- * What closing the app throws away, as sentences: the tabs, which are not kept,
- * and anything in them that matters more. Empty when no tab is open.
+ * What closing the app throws away, as sentences. The tabs come back with their SQL,
+ * so this is what is in them besides: results, and anything that matters more.
+ * Empty when nothing would be lost.
  */
 export function whatRestartingCloses(tabs: Tab[]): string[] {
-  if (tabs.length === 0) return []
   const changes = tabs.reduce(
     (sum, tab) => sum + tab.results.reduce((count, entry) => count + countChanges(entry.staged), 0),
     0,
   )
   const transactions = tabs.filter((tab) => tab.transaction).length
   const running = tabs.filter((tab) => tab.running).length
-  const lines = [
-    tabs.length === 1
-      ? 'Restarting closes the open tab, and the SQL in it is not kept.'
-      : `Restarting closes the ${tabs.length} open tabs, and the SQL in them is not kept.`,
-  ]
+  const lines: string[] = []
+  if (tabs.some((tab) => tab.results.length > 0)) {
+    lines.push('Results are not kept, and the tabs come back having run nothing.')
+  }
   if (changes > 0) {
     lines.push(`${plural(changes, 'change')} in the results ${changes === 1 ? 'is' : 'are'} not saved and would be lost.`)
   }
@@ -147,7 +146,8 @@ function GetTheUpdate({ available, download }: { available: AvailableUpdate; dow
       <>
         <p className="mt-2.5 text-[12px] leading-snug text-muted-foreground">
           Downloaded and checked. Restart now and {APP_NAME} closes, installs it and opens again{takes}. Or carry on,
-          and it is installed when you close {APP_NAME}. Your saved connections are kept.
+          and it is installed when you close {APP_NAME}. Your saved connections are kept, and so are your open tabs
+          and their SQL.
         </p>
         {closes.length > 0 && <p className="mt-2 text-[12px] leading-snug text-foreground">{closes.join(' ')}</p>}
         <div className="mt-4 flex items-center gap-2">
