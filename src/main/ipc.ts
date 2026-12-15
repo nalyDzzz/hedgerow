@@ -1,10 +1,11 @@
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { app, dialog, ipcMain, nativeTheme, type BrowserWindow } from 'electron'
+import { app, dialog, ipcMain, nativeTheme, shell, type BrowserWindow } from 'electron'
 import type { AppApi, ChosenCertificate, ConnectionInput, IpcEnvelope } from '@shared/api'
 import type { ConnectionParams } from '@shared/driver'
 import type { ConnectionStore } from './connection-store'
 import type { DriverHost } from './driver-host-client'
+import { Files } from './files'
 import { recordRan, type HistoryStore } from './history-store'
 import type { TabStore } from './tab-store'
 import type { Updater } from './updater'
@@ -73,6 +74,7 @@ async function chooseCertificate(window: BrowserWindow | null): Promise<ChosenCe
 }
 
 export function registerIpc({ store, tabs, history, host, updater, window }: Context): void {
+  const files = new Files({ dialog, shell, window })
   const api: Omit<AppApi, 'platform'> = {
     connections: {
       list: async () => store.list(),
@@ -166,6 +168,11 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
       list: async (connectionId, search, limit) => history.list(connectionId, search, limit),
       remove: async (id) => history.remove(id),
       clear: async (connectionId) => history.clear(connectionId),
+    },
+
+    files: {
+      saveText: (request, text) => files.saveText(request, text),
+      show: async (path) => files.show(path),
     },
   }
 
