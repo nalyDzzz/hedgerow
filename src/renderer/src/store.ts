@@ -1122,19 +1122,24 @@ export const useStore = create<State>()((set, get) => {
     closeTab(id) {
       const tab = tabById(id)
       if (!tab) return
-      if (askBeforeDiscarding(tab, 'close', () => get().closeTab(id))) return
-      if (tab.sessionId) {
-        const { sessionId } = tab
-        const closing = tab.running ? api.sessions.cancel(sessionId).catch(() => {}) : Promise.resolve()
-        void closing.then(() => api.sessions.close(sessionId)).catch(() => {})
+      // The transaction stays open until its session closes. Asking again after confirmation would never close it.
+      const close = () => {
+        const current = tabById(id)
+        if (!current) return
+        if (current.sessionId) {
+          const { sessionId } = current
+          const closing = current.running ? api.sessions.cancel(sessionId).catch(() => {}) : Promise.resolve()
+          void closing.then(() => api.sessions.close(sessionId)).catch(() => {})
+        }
+        set((state) => {
+          const index = state.tabs.findIndex((t) => t.id === id)
+          const tabs = state.tabs.filter((t) => t.id !== id)
+          const activeTabId =
+            state.activeTabId === id ? (tabs[Math.min(index, tabs.length - 1)]?.id ?? null) : state.activeTabId
+          return { tabs, activeTabId }
+        })
       }
-      set((state) => {
-        const index = state.tabs.findIndex((t) => t.id === id)
-        const tabs = state.tabs.filter((t) => t.id !== id)
-        const activeTabId =
-          state.activeTabId === id ? (tabs[Math.min(index, tabs.length - 1)]?.id ?? null) : state.activeTabId
-        return { tabs, activeTabId }
-      })
+      if (!askBeforeDiscarding(tab, 'close', close)) close()
     },
 
     setActiveTab(id) {

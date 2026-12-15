@@ -27,7 +27,7 @@ const api = vi.hoisted(() => {
     },
     history: { record: vi.fn(async () => {}) },
   }
-  Object.assign(globalThis, { window: { api } })
+  Object.assign(globalThis, { window: { api, addEventListener: vi.fn() } })
   return api
 })
 
@@ -79,6 +79,25 @@ describe('a tab that comes back', () => {
 })
 
 describe('closing a tab while it runs a script', () => {
+  it('closes a tab with an open transaction after one confirmation', async () => {
+    const state = useStore.getState()
+    state.restoreTabs({ tabs: [kept()], activeTabId: 'tab' })
+    api.sessions.execute.mockResolvedValueOnce({
+      kind: 'ok', affectedRows: 0, durationMs: 1, database: 'shop', transaction: true,
+    })
+    await state.run('tab', ['START TRANSACTION'])
+    state.closeTab('tab')
+    expect(useStore.getState().discardPrompt?.transaction).toBe(true)
+    state.answerDiscard(false)
+    expect(useStore.getState().tabs[0].transaction).toBe(true)
+    expect(api.sessions.close).not.toHaveBeenCalled()
+    state.closeTab('tab')
+    state.answerDiscard(true)
+    expect(useStore.getState().discardPrompt).toBeNull()
+    expect(useStore.getState().tabs).toEqual([])
+    await vi.waitFor(() => expect(api.sessions.close).toHaveBeenCalledWith('session'))
+  })
+
   it('ends the run: the next statement is never sent', async () => {
     useStore.getState().restoreTabs({ tabs: [kept()], activeTabId: 'tab' })
     let finishFirst: (result: StatementResult) => void = () => {}
