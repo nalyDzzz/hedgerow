@@ -1215,6 +1215,32 @@ export function changesEveryRow(sql: string): EveryRowChange | null {
 }
 
 /**
+ * The words that come with a password: IDENTIFIED, as in `CREATE USER`, `ALTER USER`,
+ * `GRANT` before 8.0 and `CLONE INSTANCE`; PASSWORD, as in `SET PASSWORD`, `START REPLICA`,
+ * `CREATE SERVER` and the old `PASSWORD()` function; and a word that ends in _PASSWORD,
+ * as in `CHANGE REPLICATION SOURCE TO SOURCE_PASSWORD`.
+ */
+const PASSWORD_WORD = /^(?:identified|password|\w*_password)$/i
+
+/**
+ * True for a statement that may carry a password, the way the MySQL client's own
+ * history leaves out lines that match `*IDENTIFIED*` and `*PASSWORD*`, but only
+ * where the statement itself has the word: a string or a comment that holds it does
+ * not count. A name counts, in backticks or not, since `UPDATE users SET password = '...'`
+ * carries one too, and so does text in double quotes, which is a name under ANSI_QUOTES.
+ *
+ * The statement is read every way the server may read it, and carries one if any of
+ * them finds it: a quote that only one way of reading strings closes could hide the word.
+ */
+export function carriesPassword(sql: string): boolean {
+  // Nearly no statement has either word at all, and a long one is not worth taking apart to find that out.
+  if (!/identified|password/i.test(sql)) return false
+  return readings(sql).some((list) =>
+    list.some((token) => token.kind !== 'string' && token.kind !== 'symbol' && PASSWORD_WORD.test(token.text)),
+  )
+}
+
+/**
  * The stretches of a statement that are code, as [from, to) pairs: everything
  * but strings, quoted names and comments, as a session reads them under
  * `mode`. What a `/*!` comment holds is code too, since the server runs it.

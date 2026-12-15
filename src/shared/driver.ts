@@ -776,6 +776,12 @@ export interface ParameterValue {
 export interface StatementCheck {
   /** Present when the statement changes every row of a table. */
   everyRow?: EveryRowChange
+  /**
+   * True when the statement may carry a password, such as `CREATE USER ... IDENTIFIED BY '...'`.
+   * The app keeps such a statement out of the query history. One that only has the word in a
+   * string or a comment does not count.
+   */
+  password?: true
 }
 
 export interface Driver {
@@ -783,8 +789,8 @@ export interface Driver {
   connect(params: ConnectionParams): Promise<DriverSession>
   /**
    * Reads statements without running them or connecting anywhere, and says for
-   * each what the app asks about before it runs it: one check per statement, in
-   * the same order. A statement is read every way the server could read it,
+   * each what the app asks about before it runs it, and whether it may be kept
+   * in the history: one check per statement, in the same order. A statement is read every way the server could read it,
    * such as with either reading of a backslash, so that a quote only one of
    * them closes cannot hide what the statement does.
    */

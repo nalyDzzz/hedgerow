@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { CellValue, EditRequest, ResultColumn } from '@shared/driver'
 import {
   andCondition,
+  carriesPassword,
   changedView,
   changesEveryRow,
   columnTest,
@@ -942,6 +943,62 @@ describe('a statement that changes every row of a table', () => {
       'DELETE FROM',
     ]) {
       expect(changesEveryRow(sql), sql).toBeNull()
+    }
+  })
+})
+
+describe('a statement that carries a password', () => {
+  it('is one that makes a user or gives one a password', () => {
+    for (const sql of [
+      "CREATE USER 'a'@'%' IDENTIFIED BY 'secret'",
+      "CREATE USER IF NOT EXISTS a IDENTIFIED WITH caching_sha2_password BY 'secret' PASSWORD EXPIRE",
+      "ALTER USER 'a'@'%' IDENTIFIED BY 'new' REPLACE 'old'",
+      "alter user current_user() identified by 'secret'",
+      "SET PASSWORD = 'secret'",
+      "SET PASSWORD FOR 'a'@'%' = 'secret'",
+      "GRANT SELECT ON *.* TO 'a'@'%' IDENTIFIED BY 'secret'",
+      "CLONE INSTANCE FROM 'a'@'donor':3306 IDENTIFIED BY 'secret'",
+    ]) {
+      expect(carriesPassword(sql), sql).toBe(true)
+    }
+  })
+
+  it('is one that tells a replica or a federated table how to sign in', () => {
+    for (const sql of [
+      "CHANGE REPLICATION SOURCE TO SOURCE_HOST = 'db1', SOURCE_USER = 'repl', SOURCE_PASSWORD = 'secret'",
+      "CHANGE MASTER TO MASTER_PASSWORD = 'secret'",
+      "START REPLICA USER = 'repl' PASSWORD = 'secret'",
+      "START GROUP_REPLICATION USER = 'repl', PASSWORD = 'secret'",
+      "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (USER 'a', PASSWORD 'secret', HOST 'db1')",
+      "SELECT PASSWORD('secret')",
+    ]) {
+      expect(carriesPassword(sql), sql).toBe(true)
+    }
+  })
+
+  it('is one that sets a column called password, quoted or not', () => {
+    expect(carriesPassword("UPDATE users SET password = 'secret' WHERE id = 1")).toBe(true)
+    expect(carriesPassword("UPDATE users SET `Password` = 'secret' WHERE id = 1")).toBe(true)
+    expect(carriesPassword("INSERT INTO users (name, user_password) VALUES ('a', 'secret')")).toBe(true)
+  })
+
+  it('is found in a /*! comment, which the server runs, and whichever way a backslash is read', () => {
+    expect(carriesPassword("CREATE USER a /*!80000 IDENTIFIED BY 'secret' */")).toBe(true)
+    // With backslash escapes, the second quote is part of the string and IDENTIFIED with it. Read the other way, it is a word.
+    expect(carriesPassword("SELECT 'a\\' IDENTIFIED BY 'secret'")).toBe(true)
+  })
+
+  it('is not one that has the word only in a string or a comment', () => {
+    for (const sql of [
+      "SELECT * FROM notes WHERE body LIKE '%password%'",
+      "INSERT INTO notes (body) VALUES ('IDENTIFIED BY the password')",
+      'SELECT 1 -- set the password later',
+      'SELECT 1 # IDENTIFIED BY',
+      'SELECT /* PASSWORD */ 1',
+      'SELECT password_hash, password_changed_at FROM users',
+      'SELECT * FROM shop.orders WHERE customer_id = ${customer}',
+    ]) {
+      expect(carriesPassword(sql), sql).toBe(false)
     }
   })
 })
