@@ -36,6 +36,8 @@ export interface SavedConnection {
   ca: string
   hue: ConnectionHue
   hasPassword: boolean
+  /** Whether the statements run on this connection go into its history. */
+  keepHistory: boolean
 }
 
 export interface ConnectionInput {
@@ -53,6 +55,8 @@ export interface ConnectionInput {
   /** As in `SavedConnection`. Left out, it is empty. */
   ca?: string
   hue: ConnectionHue
+  /** As in `SavedConnection`. Left out, a new connection keeps a history and one that was saved stays as it was. */
+  keepHistory?: boolean
 }
 
 /** A certificate file that was chosen, or why it cannot be used. Null when no file was chosen. */
@@ -83,6 +87,29 @@ export interface KeptTab {
 export interface KeptTabs {
   tabs: KeptTab[]
   activeTabId: string | null
+}
+
+/** A statement that was run in a query tab, as it goes into its connection's history. What it returned never does. */
+export interface RanStatement {
+  connectionId: string
+  /** The database it ran in. */
+  database: string | null
+  sql: string
+  durationMs: number
+  failed: boolean
+}
+
+/** A statement in a connection's history. */
+export interface HistoryEntry extends RanStatement {
+  id: number
+  /** When it last ran, in milliseconds since 1970. */
+  ranAt: number
+}
+
+/** The newest statements in a history that match a search, and how many match in all. */
+export interface HistoryPage {
+  entries: HistoryEntry[]
+  total: number
 }
 
 /** A release that is newer than the app that is running. */
@@ -185,6 +212,19 @@ export interface AppApi {
     /** Keeps these tabs for the next time the app starts, in place of those kept before. */
     keep(tabs: KeptTabs): Promise<void>
   }
+  history: {
+    /** Puts statements that ran into their connections' history, except where a connection keeps none. */
+    record(statements: RanStatement[]): Promise<void>
+    /**
+     * A connection's history, newest first: at most `limit` statements, those holding
+     * every word of `search` when it has any.
+     */
+    list(connectionId: string, search: string, limit: number): Promise<HistoryPage>
+    /** Takes one statement out of its history. */
+    remove(id: number): Promise<void>
+    /** Empties a connection's history. */
+    clear(connectionId: string): Promise<void>
+  }
 }
 
 /** Every call crosses IPC wrapped in this envelope so errors arrive intact. */
@@ -229,4 +269,8 @@ export const API_CHANNELS = [
   'window:setTheme',
   'tabs:load',
   'tabs:keep',
+  'history:record',
+  'history:list',
+  'history:remove',
+  'history:clear',
 ] as const satisfies readonly ApiChannel[]

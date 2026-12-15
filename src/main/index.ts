@@ -6,6 +6,7 @@ import { APP_NAME } from '@shared/app'
 import windowIcon from '../../build/icon.png?asset'
 import { ConnectionStore } from './connection-store'
 import { DriverHost } from './driver-host-client'
+import { HistoryStore } from './history-store'
 import { registerIpc, TITLE_BAR_HEIGHT } from './ipc'
 import { TabStore } from './tab-store'
 import { installerFor, UPDATED_ARGUMENT } from './update-install'
@@ -134,11 +135,12 @@ function start(): void {
   })
 
   void app.whenReady().then(() => {
-    // One file holds the saved connections and the tabs that were open.
+    // One file holds the saved connections, the tabs that were open and what was run.
     const db = new DatabaseSync(join(app.getPath('userData'), 'app.db'))
     const store = new ConnectionStore(db)
     const tabs = new TabStore(db)
-    registerIpc({ store, tabs, host, updater, window: () => mainWindow })
+    const history = new HistoryStore(db)
+    registerIpc({ store, tabs, history, host, updater, window: () => mainWindow })
     installMenu()
     createWindow()
     // Later, because the installer that started this version may still be finishing.

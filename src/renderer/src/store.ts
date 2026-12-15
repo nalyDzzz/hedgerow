@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ConnectionInput, KeptTabs, SavedConnection } from '@shared/api'
+import type { ConnectionInput, KeptTabs, RanStatement, SavedConnection } from '@shared/api'
 import type {
   CellValue,
   RowChange,
@@ -367,6 +367,26 @@ function message(error: unknown): string {
 /** What a result says about how its session reads a backslash, as the tab keeps it. Nothing when it does not say. */
 function stringReading(result: StatementResult): Pick<Tab, 'backslashEscapes'> | Record<string, never> {
   return result.backslashEscapes === undefined ? {} : { backslashEscapes: result.backslashEscapes }
+}
+
+/**
+ * Puts the statements a run just ran, or tried to, into the history of the tab's connection,
+ * each with the database it ran in. `database` is the tab's as the run began.
+ */
+function remember(tab: Tab, database: string | null): void {
+  const ran = tab.results.map((entry): RanStatement => {
+    const statement = {
+      connectionId: tab.connectionId,
+      database: database ?? entry.result.database,
+      sql: entry.sql,
+      durationMs: entry.result.durationMs,
+      failed: entry.result.kind === 'error',
+    }
+    // A USE moves the session, and the statements after it.
+    database = entry.result.database
+    return statement
+  })
+  if (ran.length > 0) void api.history.record(ran).catch(() => {})
 }
 
 /** How many changes are staged: every edited cell, every row marked to be deleted, and every new row. */
@@ -1035,6 +1055,8 @@ export const useStore = create<State>()((set, get) => {
       if (after?.database && statements.some(changesSchema)) {
         void get().loadSchema(after.connectionId, after.database, true)
       }
+      // What was typed or edited goes into the history. A table's own statement, as it was opened, does not.
+      if (after && !tab.table) remember(after, tab.database)
     },
 
     async cancel(id) {

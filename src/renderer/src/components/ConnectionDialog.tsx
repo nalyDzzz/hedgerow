@@ -47,6 +47,7 @@ function ConnectionForm({ editing, onDone }: { editing?: SavedConnection; onDone
   const [caFile, setCaFile] = useState('')
   const [caProblem, setCaProblem] = useState<string | null>(null)
   const [hue, setHue] = useState(editing?.hue ?? nextFreeHue(connections.map((c) => c.hue)))
+  const [keepHistory, setKeepHistory] = useState(editing?.keepHistory ?? true)
   const [test, setTest] = useState<TestState>({ status: 'idle' })
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -66,6 +67,7 @@ function ConnectionForm({ editing, onDone }: { editing?: SavedConnection; onDone
     tls,
     ca,
     hue,
+    keepHistory,
   })
 
   const chooseCa = async () => {
@@ -245,6 +247,21 @@ function ConnectionForm({ editing, onDone }: { editing?: SavedConnection; onDone
             The window takes this color while you work in this connection, so production never looks like local.
           </p>
         </div>
+
+        <label className="col-span-6 flex items-start gap-2 text-[12px] text-muted-foreground">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-[var(--foreground)]"
+            checked={keepHistory}
+            onChange={(event) => setKeepHistory(event.target.checked)}
+          />
+          <span>
+            <span className="text-foreground">Keep a history of the statements run here</span>
+            <br />
+            Only the SQL, on this computer. Turn it off for a database whose queries hold something private. What
+            was kept before stays until you clear it from the history.
+          </span>
+        </label>
       </div>
 
       {(test.status !== 'idle' || saveError) && (

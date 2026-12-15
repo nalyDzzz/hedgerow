@@ -5,12 +5,14 @@ import type { AppApi, ChosenCertificate, ConnectionInput, IpcEnvelope } from '@s
 import type { ConnectionParams } from '@shared/driver'
 import type { ConnectionStore } from './connection-store'
 import type { DriverHost } from './driver-host-client'
+import type { HistoryStore } from './history-store'
 import type { TabStore } from './tab-store'
 import type { Updater } from './updater'
 
 interface Context {
   store: ConnectionStore
   tabs: TabStore
+  history: HistoryStore
   host: DriverHost
   updater: Updater
   window(): BrowserWindow | null
@@ -68,12 +70,16 @@ async function chooseCertificate(window: BrowserWindow | null): Promise<ChosenCe
   }
 }
 
-export function registerIpc({ store, tabs, host, updater, window }: Context): void {
+export function registerIpc({ store, tabs, history, host, updater, window }: Context): void {
   const api: Omit<AppApi, 'platform'> = {
     connections: {
       list: async () => store.list(),
       save: async (input) => store.save(input),
-      remove: async (id) => store.remove(id),
+      remove: async (id) => {
+        store.remove(id)
+        // What was run on a connection goes with it.
+        history.clear(id)
+      },
       test: async (input) => {
         try {
           const { serverVersion } = await host.call('test', input.driver, paramsFromInput(input, store))
@@ -131,6 +137,14 @@ export function registerIpc({ store, tabs, host, updater, window }: Context): vo
     tabs: {
       load: async () => tabs.load(),
       keep: async (kept) => tabs.keep(kept),
+    },
+
+    history: {
+      record: async (statements) =>
+        history.record(statements.filter((ran) => store.keepsHistory(ran?.connectionId))),
+      list: async (connectionId, search, limit) => history.list(connectionId, search, limit),
+      remove: async (id) => history.remove(id),
+      clear: async (connectionId) => history.clear(connectionId),
     },
   }
 
