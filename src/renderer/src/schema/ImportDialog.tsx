@@ -373,6 +373,8 @@ function ImportForm({ target, file, place, another, onRunning, onClose }: Import
   const finished = done?.result.ok === true
   const locked = running || finished
   const ready =
+    // The rows are read with the NULL text as it was typed, not as it was a moment before.
+    nullTyped === nullText &&
     fileProblems.length === 0 &&
     mappingProblems.length === 0 &&
     described.state === 'ready' &&
