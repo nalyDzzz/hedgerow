@@ -75,6 +75,14 @@ be added without touching the UI.
   used. Auto-commit is not turned back on while a transaction is open, since that would commit it. The mode is
   not kept when the app quits
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
+- Hide, move and pin the columns of a result. **Columns** above the grid (Ctrl+F12 in the grid, ⌘F12 on a Mac)
+  lists them all: clear a column's box to hide it, drag it or press Alt and an arrow (⌥ on a Mac) to move it,
+  pin it so that it stays at the left while the rest scroll, or type part of its name and press Enter to go to
+  it. A header can be dragged to move its column, and right-clicked to hide or pin it. Only the grid changes:
+  the statement and the rows stay as they were. The arrow keys, a selection, copying and the search in loaded
+  rows go by the columns on show, in the order they are drawn. A table keeps how its columns were arranged
+  while it is filtered, ordered or paged, and when it is opened again, until Hedgerow closes. A query keeps it
+  in its tab for as long as it returns the same columns
 - Select a block of cells by dragging, with Shift and a click or the arrow keys, whole rows from their
   numbers, or whole columns with Ctrl+click on a header (⌘-click on a Mac). Ctrl+C copies the block as
   tab-separated text, which pastes into a spreadsheet in the same shape. **Copy as** in the right-click menu
