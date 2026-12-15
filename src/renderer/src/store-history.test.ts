@@ -36,7 +36,7 @@ const api = vi.hoisted(() => {
     },
     history: { record: vi.fn(async (_statements: RanStatement[]) => {}) },
   }
-  Object.assign(globalThis, { window: { api } })
+  Object.assign(globalThis, { window: { api, addEventListener: vi.fn() } })
   return api
 })
 
@@ -103,6 +103,12 @@ describe('the history of a tab', () => {
     await giveParameters(seven, ['SELECT 1', FILLED, 'SELECT 7 + 1'])
     await running
     expect(recorded().map((ran) => ran.sql)).toEqual(['SELECT 1', WRITTEN, 'SELECT ${customer} + 1'])
+  })
+
+  it('saves the statements of a run together when it ends, not one at a time', async () => {
+    await useStore.getState().run('tab', ['SELECT 1', 'SELECT 2', 'SELECT 3'])
+    expect(api.history.record).toHaveBeenCalledTimes(1)
+    expect(recorded().map((ran) => ran.sql)).toEqual(['SELECT 1', 'SELECT 2', 'SELECT 3'])
   })
 
   it('keeps a statement whose run failed as it was written too', async () => {
