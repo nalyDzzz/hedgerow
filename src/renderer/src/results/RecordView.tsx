@@ -156,6 +156,20 @@ export function RecordView({
     else list.current?.focus({ preventScroll: true })
   }
 
+  /**
+   * Puts in what was typed, as leaving the box does. A click on another field
+   * has to do this first: changing the field before the box loses the keyboard
+   * would take the box away, and what was typed in it with it.
+   */
+  const leaveEditor = () => {
+    list.current?.querySelector<HTMLElement>('[data-editor] input, [data-editor] textarea')?.blur()
+  }
+
+  // An edit belongs to its cell. If the row or the field changes under it some other way, the edit ends.
+  useEffect(() => {
+    if (editor && (editor.row !== row || editor.col !== cell.col)) setEditor(null)
+  }, [editor, row, cell.col])
+
   const copy = () => {
     const value = valueOf(cell.col)
     void navigator.clipboard.writeText(copyText(value ?? ''))
@@ -304,6 +318,7 @@ export function RecordView({
               className="record-field"
               onMouseDown={(event) => {
                 if (event.button !== 0 || (event.target as HTMLElement).closest('button, input, textarea')) return
+                if (editor) leaveEditor()
                 if (!open) onSelect({ row, col })
               }}
               onDoubleClick={(event) => {
