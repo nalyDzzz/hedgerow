@@ -5,7 +5,7 @@ import type { AppApi, ChosenCertificate, ConnectionInput, IpcEnvelope } from '@s
 import type { ConnectionParams } from '@shared/driver'
 import type { ConnectionStore } from './connection-store'
 import type { DriverHost } from './driver-host-client'
-import type { HistoryStore } from './history-store'
+import { withoutPasswords, type HistoryStore } from './history-store'
 import type { TabStore } from './tab-store'
 import type { Updater } from './updater'
 
@@ -152,8 +152,14 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
     },
 
     history: {
-      record: async (statements) =>
-        history.record(statements.filter((ran) => store.keepsHistory(ran?.connectionId))),
+      record: async (statements) => {
+        const kept = statements.filter((ran) => store.keepsHistory(ran?.connectionId))
+        if (kept.length === 0) return
+        const drivers = new Map(store.list().map((connection) => [connection.id, connection.driver]))
+        history.record(
+          await withoutPasswords(kept, (id) => drivers.get(id), (driver, sql) => host.call('checkStatements', driver, sql)),
+        )
+      },
       list: async (connectionId, search, limit) => history.list(connectionId, search, limit),
       remove: async (id) => history.remove(id),
       clear: async (connectionId) => history.clear(connectionId),
