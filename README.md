@@ -64,6 +64,10 @@ be added without touching the UI.
   writes it as CSV, a Markdown table, JSON, `INSERT` statements or a `WHERE` clause that finds the same
   rows. The SQL reads the same however the session that runs it treats a backslash, and the start of a
   binary value that was not loaded whole is never passed off as the whole value
+- The count, sum, average, lowest and highest of the selected cells, in the bar above the grid. Decimals and
+  large integers are added up digit by digit, so the sum is exact to the last place. NULLs and values that
+  are not numbers are counted apart, and a click on a figure copies it. Only the rows that were loaded are
+  counted, and the bar says so when the selection runs into rows that were not
 - Pages for a result longer than the row limit: step to the next page or back, or count the rows and go to
   the last. Each page runs the query again and the editor's statement is left as it is. Only a `SELECT`
   gets pages, and not one that sets variables, writes a file or takes a named lock, since running it again
