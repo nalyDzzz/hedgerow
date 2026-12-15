@@ -4,6 +4,7 @@ import { DiscardChangesDialog } from '@/components/DiscardChangesDialog'
 import { EmptyState } from '@/components/EmptyState'
 import { HistoryDialog, useHistory } from '@/components/HistoryDialog'
 import { EveryRowDialog } from '@/components/EveryRowDialog'
+import { ParametersDialog } from '@/components/ParametersDialog'
 import { ResizeHandle } from '@/components/ResizeHandle'
 import { Sidebar } from '@/components/Sidebar'
 import { StatusBar } from '@/components/StatusBar'
@@ -102,6 +103,7 @@ export function App() {
       <ConnectionDialog />
       <DiscardChangesDialog />
       <EveryRowDialog />
+      <ParametersDialog />
       <SchemaDialogs />
       <UpdateDialog />
       <HistoryDialog />
