@@ -626,9 +626,31 @@ function compare(left: Constant | undefined, operator: string, right: Constant |
     return fromTruth(['=', '<=>', '<=', '>='].includes(operator))
   }
   const [l, r] = [left, right as number]
-  const result =
-    operator === '<' ? l < r : operator === '>' ? l > r : operator === '<=' ? l <= r : operator === '>=' ? l >= r : operator === '<>' || operator === '!=' ? l !== r : l === r
-  return fromTruth(result)
+  const holds: Record<string, boolean> = {
+    '=': l === r,
+    '<=>': l === r,
+    '<>': l !== r,
+    '!=': l !== r,
+    '<': l < r,
+    '>': l > r,
+    '<=': l <= r,
+    '>=': l >= r,
+  }
+  return fromTruth(holds[operator])
+}
+
+/** AND as SQL reads it: false when either side is, else NULL when either side is NULL. */
+function both(a: boolean | null | undefined, b: boolean | null | undefined): boolean | null | undefined {
+  if (a === false || b === false) return false
+  if (a === undefined || b === undefined) return undefined
+  return a === null || b === null ? null : true
+}
+
+/** OR as SQL reads it: true when either side is, else NULL when either side is NULL. */
+function either(a: boolean | null | undefined, b: boolean | null | undefined): boolean | null | undefined {
+  if (a === true || b === true) return true
+  if (a === undefined || b === undefined) return undefined
+  return a === null || b === null ? null : false
 }
 
 const COMPARISONS = ['<=>', '<>', '!=', '<=', '>=', '=', '<', '>']
@@ -807,8 +829,7 @@ function constantOf(list: Token[]): Constant | undefined {
     let left = not()
     while (word('AND') || (symbol('&') && symbol('&', 1))) {
       at += word('AND') ? 1 : 2
-      const [a, b] = [truth(left), truth(not())]
-      left = fromTruth(a === false || b === false ? false : a === undefined || b === undefined ? undefined : a === null || b === null ? null : true)
+      left = fromTruth(both(truth(left), truth(not())))
     }
     return left
   }
@@ -827,8 +848,7 @@ function constantOf(list: Token[]): Constant | undefined {
     let left = xor()
     while (word('OR') || (symbol('|') && symbol('|', 1))) {
       at += word('OR') ? 1 : 2
-      const [a, b] = [truth(left), truth(xor())]
-      left = fromTruth(a === true || b === true ? true : a === undefined || b === undefined ? undefined : a === null || b === null ? null : false)
+      left = fromTruth(either(truth(left), truth(xor())))
     }
     return left
   }
@@ -908,7 +928,8 @@ function tableReferences(list: Token[], from: number, to: number): Reference[] {
       let alias = named.name.split('.').at(-1)!
       if (word(at, 'AS')) at += 1
       const next = list[at]
-      if (next && next.kind !== 'symbol' && next.kind !== 'string' && !(next.kind === 'word' && NOT_ALIASES.has(next.text.toUpperCase()))) {
+      const keyword = next?.kind === 'word' && NOT_ALIASES.has(next.text.toUpperCase())
+      if (next && next.kind !== 'symbol' && next.kind !== 'string' && !keyword) {
         alias = next.text
         at += 1
       }
@@ -999,7 +1020,9 @@ function everyRowIn(all: Token[]): EveryRowChange | null {
     after = firstOutsideBrackets(list, start, 'WHERE', 'ORDER', 'LIMIT')
     references = tableReferences(list, start, after < 0 ? list.length : after)
     // DELETE a FROM a JOIN b, and DELETE FROM a USING a JOIN b, name the tables they delete from first.
-    targets = from > at ? targetsBetween(at, from) : start > from + 1 ? targetsBetween(from + 1, start - 1) : references.map((each) => each.name)
+    if (from > at) targets = targetsBetween(at, from)
+    else if (start > from + 1) targets = targetsBetween(from + 1, start - 1)
+    else targets = references.map((each) => each.name)
   } else {
     after = firstOutsideBrackets(list, at, 'SET')
     if (after < 0) return null
@@ -1026,7 +1049,11 @@ function everyRowIn(all: Token[]): EveryRowChange | null {
   const limited = !several && firstOutsideBrackets(list, after < 0 ? at : after, 'LIMIT') >= 0
   let reason: string
   if (where < 0) {
-    reason = several ? 'It has no WHERE, so it reaches every row the join finds.' : limited ? 'It has no WHERE, only a LIMIT on how many rows.' : 'It has no WHERE.'
+    reason = several
+      ? 'It has no WHERE, so it reaches every row the join finds.'
+      : limited
+        ? 'It has no WHERE, only a LIMIT on how many rows.'
+        : 'It has no WHERE.'
   } else {
     const end = firstOutsideBrackets(list, where + 1, 'ORDER', 'LIMIT')
     if (truth(constantOf(list.slice(where + 1, end < 0 ? list.length : end))) !== true) return null
