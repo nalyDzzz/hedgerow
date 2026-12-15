@@ -533,7 +533,12 @@ class MysqlSession implements DriverSession {
    * shown all the same.
    */
   private async describePrograms(database: string): Promise<ProgramInfo[]> {
-    const read = (sql: string) => this.internalQuery(sql, [database]).catch((): unknown[][] => [])
+    const read = (sql: string) =>
+      this.internalQuery(sql, [database]).catch((error: DriverError): unknown[][] => {
+        // The server refused the question. Anything else, such as a lost connection, is passed on.
+        if (error.code?.startsWith('ER_')) return []
+        throw error
+      })
     const routineRows = await read(
       `SELECT r.ROUTINE_NAME, r.ROUTINE_TYPE, r.DTD_IDENTIFIER, r.ROUTINE_COMMENT,
               p.PARAMETER_NAME, p.PARAMETER_MODE, p.DTD_IDENTIFIER
