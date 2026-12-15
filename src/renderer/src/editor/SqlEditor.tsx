@@ -87,6 +87,27 @@ export function runCurrentStatement(): boolean {
   return true
 }
 
+/**
+ * Shows the plan of the selection, or of the statement under the cursor when
+ * nothing is selected. With `analyze`, the statement is run to measure it.
+ */
+export function explainCurrentStatement(analyze: boolean): boolean {
+  if (!view || !viewTabId) return false
+  const { state } = view
+  const selection = state.selection.main
+  let statements: string[]
+  if (!selection.empty) {
+    statements = split(state.sliceDoc(selection.from, selection.to))
+  } else {
+    // Found as Run finds it, so the two always take the same statement.
+    const range = statementRangeAt(state, selection.head, true)
+    const statement = range ? state.sliceDoc(range.from, range.to).trim() : ''
+    statements = statement ? [statement] : []
+  }
+  void useStore.getState().explain(viewTabId, statements, { analyze })
+  return true
+}
+
 export function runAllStatements(): boolean {
   if (!view) return false
   run(split(view.state.doc.toString()))

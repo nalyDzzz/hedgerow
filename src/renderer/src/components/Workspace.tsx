@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, Database, History, LoaderCircle, Play, Plus, Square, X } from 'lucide-react'
+import { ChevronDown, Database, History, ListTree, LoaderCircle, Play, Plus, Square, Timer, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -9,12 +9,19 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/menu'
-import { SqlEditor, focusEditor, runAllStatements, runCurrentStatement } from '@/editor/SqlEditor'
+import {
+  SqlEditor,
+  explainCurrentStatement,
+  focusEditor,
+  runAllStatements,
+  runCurrentStatement,
+} from '@/editor/SqlEditor'
 import { HISTORY_SHORTCUT, useHistory } from './HistoryDialog'
 import { tintStyle } from '@/lib/hues'
 import { MOD, cn } from '@/lib/utils'
 import { ResultsPanel } from '@/results/ResultsPanel'
 import { SYSTEM_DATABASES, countChanges, useStore, type Tab } from '@/store'
+import { AnalyzeDialog } from './AnalyzeDialog'
 import { ResizeHandle } from './ResizeHandle'
 
 function TabStrip() {
@@ -130,6 +137,61 @@ function DatabasePicker({ tab }: { tab: Tab }) {
   )
 }
 
+/** Explain, with Explain Analyze a click further: it runs the statement, so it is not the one a click gives. */
+function ExplainButton({ tab }: { tab: Tab }) {
+  return (
+    <div className="flex shrink-0 items-center">
+      <Button
+        variant="ghost"
+        disabled={tab.running}
+        className="rounded-r-none pr-1.5"
+        title="Show how the database would run the statement under the cursor, or the selection, without running it"
+        onClick={() => (explainCurrentStatement(false), focusEditor())}
+      >
+        <ListTree />
+        Explain
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            disabled={tab.running}
+            className="w-5 rounded-l-none px-0"
+            title="Explain Analyze, and more ways to explain"
+            aria-label="More ways to explain"
+          >
+            <ChevronDown className="text-faint" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          className="w-[300px]"
+          onCloseAutoFocus={(event) => (event.preventDefault(), focusEditor())}
+        >
+          <DropdownMenuItem className="h-auto items-start py-1.5" onSelect={() => explainCurrentStatement(false)}>
+            <ListTree className="mt-0.5" />
+            <span>
+              Explain
+              <span className="block text-[11.5px] text-muted-foreground">
+                The plan the database would follow, with its estimates. Runs nothing.
+              </span>
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem className="h-auto items-start py-1.5" onSelect={() => explainCurrentStatement(true)}>
+            <Timer className="mt-0.5" />
+            <span>
+              Explain Analyze
+              <span className="block text-[11.5px] text-muted-foreground">
+                Runs the statement and shows how each step really went. Asks first unless it only reads.
+              </span>
+            </span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
 function Toolbar({ tab }: { tab: Tab }) {
   const { cancel } = useStore.getState()
   return (
@@ -157,6 +219,7 @@ function Toolbar({ tab }: { tab: Tab }) {
       >
         Run all
       </Button>
+      <ExplainButton tab={tab} />
       <div className="mx-1 h-4 w-px bg-border" />
       <DatabasePicker tab={tab} />
       {tab.transaction && (
@@ -206,6 +269,7 @@ export function Workspace({ tab }: { tab: Tab }) {
       <div className="min-h-0 flex-1">
         <ResultsPanel tab={tab} />
       </div>
+      <AnalyzeDialog />
     </div>
   )
 }
