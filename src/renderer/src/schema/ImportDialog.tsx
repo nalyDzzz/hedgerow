@@ -22,7 +22,7 @@ import {
 import { formatBytes, formatCount, plural } from '@/lib/format'
 import { ImportRun, type ImportJob, type ImportResult } from '@/lib/importing'
 import { cn } from '@/lib/utils'
-import { useStore } from '@/store'
+import { READ_ONLY_NOTE, useReadOnly, useStore } from '@/store'
 import { CellInput, CellSelect } from './fields'
 import { scriptOf } from './TableDialog'
 
@@ -193,6 +193,10 @@ interface ImportFormProps {
 function ImportForm({ target, file, place, another, onRunning, onClose }: ImportFormProps) {
   const { connectionId, database } = target
   const creating = target.table === null
+  const readOnly = useReadOnly(connectionId)
+  const separateTransaction = useStore((state) =>
+    state.tabs.some((tab) => tab.connectionId === connectionId && (!tab.autocommit || tab.transaction)),
+  )
   const connection = useStore((state) => state.connections.find((each) => each.id === connectionId))
   const tables = useStore((state) => state.live[connectionId]?.schemas[database]?.tables)
   const { describeTable, planSchemaChange, importWarnings, loadSchema, newTab } = useStore.getState()
@@ -351,6 +355,10 @@ function ImportForm({ target, file, place, another, onRunning, onClose }: Import
 
   const mappingProblems: string[] = []
   const mappingNotes: string[] = []
+  if (readOnly) mappingProblems.push(READ_ONLY_NOTE)
+  else if (separateTransaction) {
+    mappingNotes.push('Import commits on a separate session. Rollback in a tab cannot undo the import.')
+  }
   if (creating) {
     if (taken) mappingProblems.push(`There is already a table named \`${taken}\` in ${database}. To add the rows to it, import from that table instead.`)
   } else if (described.state === 'ready') {

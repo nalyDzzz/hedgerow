@@ -222,7 +222,7 @@ export function RecordView({
         return
       case 'Delete':
       case 'Backspace':
-        if (mod) return
+        if (mod || !editing) return
         if (isNew) {
           // Clearing a field of a new row takes its value away again, which leaves it to the table.
           if (!isChanged(cell.col)) return
@@ -339,7 +339,7 @@ export function RecordView({
                         <Pencil />
                       </Button>
                     )}
-                    {changed && (
+                    {changed && editing && (
                       <Button
                         variant="ghost"
                         size="icon-sm"

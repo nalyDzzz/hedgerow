@@ -878,7 +878,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               result={entry.result}
               selected={selected}
               staged={staged}
-              editable={!tab.running && !readOnly}
+              editable={Boolean(editing)}
               claimFocus={() => {
                 const wanted = gridWanted.current
                 gridWanted.current = false
@@ -956,7 +956,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                     cell={selected}
                     layout={layout}
                     drawn={drawn}
-                    editable={!tab.running}
+                    editable={Boolean(editing)}
                     editRequest={editInPanel ? panelEdit.request : null}
                     claimFocus={() => {
                       const wanted = recordWanted.current

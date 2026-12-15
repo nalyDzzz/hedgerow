@@ -47,10 +47,11 @@ be added without touching the UI.
   It is saved a quarter of a second's worth of statements at a time, so a long Run all does not wait on the disk.
   A statement run again moves to the top instead of being listed twice. Each connection keeps its newest 5,000
   statements, the history can be cleared, and a connection can be set to keep none. What you type or edit and
-  run is recorded; opening a table's rows from the tree is not. A statement is kept as you wrote it, with its
-  parameters such as `${customer}` and never their values. One that carries a password, such as `CREATE USER …
-  IDENTIFIED BY '…'`, is not kept at all; the word in a string or a comment does not count. Explain Analyze runs
-  a statement, so it is kept too, marked as such; a plain Explain runs nothing and is not
+  run is recorded. Opening a table or using the Commit and Rollback buttons adds no history entry.
+  Statements keep their parameters such as `${customer}`. The values you supply stay out of history.
+  A statement that carries a password, such as `CREATE USER … IDENTIFIED BY '…'`, is left out entirely.
+  The word in a string or a comment does not count. Explain Analyze runs a statement, so history includes
+  it with a label. A plain Explain runs nothing and leaves no entry
 - Explain a statement: how MySQL will run it, as a tree of steps with the table and index each one reads, the
   rows and cost it expects, and a warning on a full table scan, a join without an index, a filesort or a
   temporary table. Explain Analyze (MySQL 8.0.18 and later) runs the statement and shows how each step really
@@ -95,11 +96,11 @@ be added without touching the UI.
   digit, and a JSON column's document is part of the file instead of a string. The file has the rows that were
   loaded, and before you choose where to save it Hedgerow says what it leaves out: rows past the row limit or
   on other pages, the rest of a binary value longer than was loaded, and changes not saved
-- Import a CSV file: right-click a database in the tree to make a new table from it, or a table to add its
-  rows. The window shows the first rows as they will be read, with the encoding, the delimiter, the quote
-  character, whether the first row names the columns and what stands for NULL guessed from the file, and
-  yours to change. Each column of the file goes to a column of the table, matched by name; for a new table
-  its type is guessed from every value and can be changed, and the `CREATE TABLE` statement is shown. The
+- Import a CSV file on a writable connection. Right-click a database in the tree to make a new table,
+  or right-click an existing table to add rows. Import commits on a separate session. Rolling back a tab's
+  transaction leaves the imported rows in place. The preview lets you change the encoding, delimiter,
+  quote character, header row and text for NULL. Hedgerow matches columns by name. For a new table it
+  suggests a type based on every value and shows the `CREATE TABLE` statement as you make changes. The
   rows go in, a thousand at a time, inside one transaction: a row the table refuses, or Stop, leaves the
   table as it was and drops a table made for the import, and the window names the line and the reason. A
   MyISAM table cannot take rows back, and the window says so first. Hedgerow reads a file whole, up to
@@ -118,8 +119,8 @@ be added without touching the UI.
 - A record view for tables too wide to read across: the selected row as a list of fields, each name beside
   its value, in the order the grid draws the columns. Ctrl+Shift+Enter in the grid opens it (⌘⇧Enter on a
   Mac), and pressed again inside it closes it. Up and Down go to the row before or after, and the grid follows.
-  Tab moves through the fields. Fields are edited there as they are in the grid, and while it is open, a long
-  value that has no room in the grid is edited there
+  Tab moves through the fields. You can edit the same fields as in the grid, including long values that
+  need more room. On a read-only connection you can still browse and copy fields
 - Edit cells, add rows and delete rows in the results grid. Changes are staged, you see the exact SQL before
   it runs, and a save is one transaction that takes effect only if every statement changes exactly one row.
   While the tab has a transaction open, or is in manual commit mode, a save goes into that transaction instead
@@ -147,9 +148,9 @@ be added without touching the UI.
 - Search the rows a query returned, and order them by clicking a column header. Both work on the rows that
   were loaded, without asking the database again, and say so
 - A color per connection that tints the window, so production never looks like local
-- Read-only connections, for a database that must not change by mistake. Nothing is offered that would change it:
-  the grid cannot be edited and the tree's Modify table, Rename, Truncate and Drop are switched off, each saying
-  why. Its sessions are opened read-only, so the server refuses a statement that writes, and the message says the
+- Read-only connections, for a database that must not change by mistake. The grid and record view disable
+  editing. The tree disables New table, Modify table, Rename, Import CSV, Truncate and Drop and says why
+  when you point at them. Sessions open read-only, so the server refuses a statement that writes and says the
   connection is read-only. What MySQL would let past that is not sent: a statement that turns it off, such as
   `START TRANSACTION READ WRITE`, a prepared statement, or one that acts on the server itself, such as
   `SET GLOBAL`, `KILL` or `FLUSH`. MySQL does not explain a statement that writes in a read-only session, even
