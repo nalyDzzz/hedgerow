@@ -41,7 +41,10 @@ be added without touching the UI.
   SQL is kept, on this computer, with when it ran, how long it took and whether it failed; results never are.
   A statement run again moves to the top instead of being listed twice. Each connection keeps its newest 5,000
   statements, the history can be cleared, and a connection can be set to keep none. What you type or edit and
-  run is recorded; opening a table's rows from the tree is not
+  run is recorded; opening a table's rows from the tree is not. A statement is kept as you wrote it, with its
+  parameters such as `${customer}` and never their values. One that carries a password, such as `CREATE USER …
+  IDENTIFIED BY '…'`, is not kept at all; the word in a string or a comment does not count. Explain Analyze runs
+  a statement, so it is kept too, marked as such; a plain Explain runs nothing and is not
 - Explain a statement: how MySQL will run it, as a tree of steps with the table and index each one reads, the
   rows and cost it expects, and a warning on a full table scan, a join without an index, a filesort or a
   temporary table. Explain Analyze (MySQL 8.0.18 and later) runs the statement and shows how each step really
@@ -54,8 +57,8 @@ be added without touching the UI.
 - Parameters in a query, written `${name}`. Before it runs, a window asks for a value for each and shows the
   statement that will run. A value goes in as text, quoted for you, as a number, or as SQL, such as `NOW()`.
   The values a tab last ran with are offered again, so another id is one value and Enter, and the editor keeps
-  the parameters. Run all asks once for the batch. A `${...}` in a string, a quoted name or a comment is left
-  as it is
+  the parameters. Run all asks once for the batch, and Explain and Explain Analyze ask as Run does. A `${...}` in
+  a string, a quoted name or a comment is left as it is
 - A mark on a tab that has a transaction open, and a question before closing it rolls the transaction back
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
 - Select a block of cells by dragging, with Shift and a click or the arrow keys, whole rows from their
@@ -262,8 +265,8 @@ Return anything that would lose precision as a string.
 
 A driver also writes every statement the app generates, because each database quotes names and values its
 own way, and it decides which results can be edited. It reads the statements a person runs before they are
-sent, too, to say which would change every row of a table, and to find their parameters and write values in
-for them. `src/drivers/mysql/sql.ts` is where MySQL's statements
+sent, too, to say which would change every row of a table, to find their parameters and write values in for
+them, and to say which carry a password, which the history leaves out. `src/drivers/mysql/sql.ts` is where MySQL's statements
 for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and writes the
 statements that change one. Plans are the driver's too: `src/drivers/mysql/explain.ts` reads MySQL's answer
 to `EXPLAIN` into the small plan type the UI shows, so the UI never reads a database's own format.
