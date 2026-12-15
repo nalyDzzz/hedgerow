@@ -190,4 +190,12 @@ describe('guessing a type', () => {
     expect(guessType(['x'.repeat(20_000)])).toBe('mediumtext')
     expect(guessType([null, null])).toBe('varchar(255)')
   })
+
+  it('reads a column of hundreds of thousands of values', () => {
+    const many = (value: (n: number) => string) => Array.from({ length: 300_000 }, (_, n) => value(n))
+    expect(guessType(many((n) => `${n}.5`))).toBe('decimal(7,1)')
+    expect(guessType(many((n) => `row ${n}`))).toBe('varchar(255)')
+    expect(guessType(many((n) => `2026-01-02 03:04:05.${n % 10}`))).toBe('datetime(1)')
+    expect(guessType(many(() => '0xbeef'))).toBe('varbinary(2)')
+  })
 })
