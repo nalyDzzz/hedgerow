@@ -124,6 +124,21 @@ function mermaidName(name: string): string {
   return /^[A-Za-z_]/.test(word) ? word : `_${word}`
 }
 
+/**
+ * Names as Mermaid takes them, each told apart from the others: two names that
+ * come out the same, such as `billing address` and `billing_address`, get a
+ * number after the second.
+ */
+function mermaidNames(names: string[]): string[] {
+  const used = new Set<string>()
+  return names.map((original) => {
+    let name = mermaidName(original)
+    for (let number = 2; used.has(name); number++) name = `${mermaidName(original)}_${number}`
+    used.add(name)
+    return name
+  })
+}
+
 /** A type as Mermaid allows one: `varchar(190)` stays, and what it cannot hold is dropped or joined with `_`. */
 function mermaidType(type: string): string {
   const kept = /^[A-Za-z][A-Za-z0-9_()-]*$/
@@ -142,20 +157,15 @@ function mermaidType(type: string): string {
  */
 export function mermaidDiagram(diagram: Diagram): string {
   const lines = ['erDiagram']
-  const names = new Map<string, string>()
-  const used = new Set<string>()
-  for (const table of diagram.tables) {
-    let name = mermaidName(table.name)
-    for (let number = 2; used.has(name); number++) name = `${mermaidName(table.name)}_${number}`
-    used.add(name)
-    names.set(table.name, name)
-  }
+  const tables = mermaidNames(diagram.tables.map((table) => table.name))
+  const names = new Map(diagram.tables.map((table, index) => [table.name, tables[index]]))
   for (const table of diagram.tables) {
     lines.push(`    ${names.get(table.name)} {`)
-    for (const column of table.columns) {
+    const columns = mermaidNames(table.columns.map((column) => column.name))
+    table.columns.forEach((column, index) => {
       const keys = [column.primary && 'PK', column.foreign && 'FK', column.unique && 'UK'].filter(Boolean)
-      lines.push(`        ${mermaidType(column.type)} ${mermaidName(column.name)}${keys.length ? ` ${keys.join(', ')}` : ''}`)
-    }
+      lines.push(`        ${mermaidType(column.type)} ${columns[index]}${keys.length ? ` ${keys.join(', ')}` : ''}`)
+    })
     lines.push('    }')
   }
   for (const link of diagram.links) {

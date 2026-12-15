@@ -143,6 +143,28 @@ describe('Mermaid', () => {
       ['erDiagram', '    _2024_sales {', '        int the__id_ PK', '    }', '    _2024-sales {', '        int ok', '    }', ''].join('\n'),
     )
   })
+
+  it('tells apart names that come out the same, of tables and of the columns of one table', () => {
+    const twins = {
+      tables: [
+        table('order lines', [column('billing address', 'text'), column('billing_address', 'text'), column('billing?address', 'text')]),
+        table('order_lines', [column('billing address', 'text')]),
+      ],
+      foreignKeys: [],
+    }
+    expect(mermaidDiagram(diagramOf(twins, 'shop', ['order lines', 'order_lines'])).split('\n')).toEqual([
+      'erDiagram',
+      '    order_lines {',
+      '        text billing_address',
+      '        text billing_address_2',
+      '        text billing_address_3',
+      '    }',
+      '    order_lines_2 {',
+      '        text billing_address',
+      '    }',
+      '',
+    ])
+  })
 })
 
 describe('the layout', () => {
