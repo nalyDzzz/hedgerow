@@ -120,6 +120,11 @@ be added without touching the UI.
 - Filter and sort a table without rewriting the query: type a condition and an order above the grid, click a
   column header, or right-click a cell to keep or leave out its value. The database does the filtering, and
   the editor shows the statement that ran
+- Follow a foreign key from a cell. Right-click a value of a key, such as the `customer_id` of an order, and
+  choose **Go to customers row**, or Ctrl+click it (⌘-click on a Mac): a tab opens on that table, filtered to
+  the row it points at. **Rows that point here** goes the other way, from any row to the rows of each table whose
+  key points at it, such as the orders of a customer. A key of several columns filters on all of them, and the
+  filter is the table's own, so it can be changed or cleared above the grid
 - Search the rows a query returned, and order them by clicking a column header. Both work on the rows that
   were loaded, without asking the database again, and say so
 - A color per connection that tints the window, so production never looks like local
