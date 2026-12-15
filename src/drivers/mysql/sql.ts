@@ -324,9 +324,9 @@ export function editStatements({ columns, editing, changes }: EditRequest, mode:
 }
 
 /** Rows written out as SQL for a person to copy, as `RowsAsSql` asks. */
-export function rowsAsSql({ kind, columns, rows }: RowsAsSql): string {
+export function rowsAsSql({ kind, columns, rows, tables }: RowsAsSql): string {
   if (columns.length === 0 || rows.length === 0) throw new DriverError('There are no values to write.', 'NOTHING_TO_WRITE')
-  return kind === 'insert' ? insertStatements(columns, rows) : whereClause(columns, rows)
+  return kind === 'insert' ? insertStatements(columns, rows) : whereClause(columns, rows, tables)
 }
 
 /**
@@ -381,8 +381,9 @@ export function insertStatements(columns: ResultColumn[], rows: CellValue[][]): 
  * a list. When the columns come from more than one table of a join, each is
  * named by the table the query read it as, so the clause fits that query.
  */
-export function whereClause(columns: ResultColumn[], rows: CellValue[][]): string {
-  const qualify = new Set(columns.map((column) => column.table)).size > 1
+export function whereClause(columns: ResultColumn[], rows: CellValue[][], tables: string[] = []): string {
+  // A column of a query that joins tables may have a name another one has too.
+  const qualify = new Set([...columns.map((column) => column.table), ...tables]).size > 1
   const names = columns.map((column) => {
     if (isApproximate(column)) {
       throw new DriverError(

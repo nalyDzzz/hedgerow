@@ -401,6 +401,12 @@ export interface RowsAsSql {
   kind: 'insert' | 'where'
   columns: ResultColumn[]
   rows: CellValue[][]
+  /**
+   * Every table the result's columns come from, by the name the query used. When
+   * there is more than one, a WHERE clause names each column with its table, so it
+   * can be added to the query the rows came from even when they are all of one table.
+   */
+  tables?: string[]
 }
 
 /** The outcome of saving changes. A save that is not `ok` changed nothing, unless it says otherwise in `notUndone`. */
