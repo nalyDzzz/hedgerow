@@ -6,6 +6,7 @@ import {
   dropProgramPlan,
   eventSchedule,
   qualifiedDefinition,
+  sameSqlMode,
   sourceScript,
   type SourceContext,
 } from './programs'
@@ -115,13 +116,21 @@ describe('the statements that make a program again', () => {
       'Its definer is root@localhost. Making it again with that definer takes the SET_ANY_DEFINER privilege ' +
         '(SET_USER_ID before MySQL 8.2), which this user does not appear to have, and without it the CREATE ' +
         'fails after the DROP has run. Take DEFINER out of the CREATE to make it with this user as its definer.',
-      "It was made under another sql_mode than this connection's. To make it again the same way, run " +
-        "SET SESSION sql_mode = 'ANSI_QUOTES,IT''S' first.",
+      "It was made under another sql_mode than this connection's. To make it again the same way, run this first:\n" +
+        "SET SESSION sql_mode = 'ANSI_QUOTES,IT''S';",
       "Its times are in the time zone '+02:00', not this connection's. To make it again with the same times, " +
-        "run SET SESSION time_zone = '+02:00' first.",
+        "run this first:\nSET SESSION time_zone = '+02:00';",
       'Another trigger runs after an insert into `products` after this one. Made again, this one runs last of ' +
         'them. FOLLOWS or PRECEDES in the CREATE puts it back in its place.',
     ])
+  })
+})
+
+describe('comparing sql_modes', () => {
+  it('ignores their order, and the IGNORE_SPACE that every session of this driver has', () => {
+    expect(sameSqlMode('STRICT_TRANS_TABLES,NO_ZERO_DATE', 'IGNORE_SPACE,NO_ZERO_DATE,STRICT_TRANS_TABLES')).toBe(true)
+    expect(sameSqlMode('', 'IGNORE_SPACE')).toBe(true)
+    expect(sameSqlMode('ANSI_QUOTES,STRICT_TRANS_TABLES', 'IGNORE_SPACE,STRICT_TRANS_TABLES')).toBe(false)
   })
 })
 

@@ -102,11 +102,23 @@ export interface SourceContext {
   mode: SqlMode
 }
 
-const KIND_NAME: Record<ProgramKind, string> = {
-  procedure: 'procedure',
-  function: 'function',
-  trigger: 'trigger',
-  event: 'event',
+/**
+ * True when two sql_modes would read and run a program the same way. The MySQL
+ * library this driver uses asks for IGNORE_SPACE in every session it opens, so
+ * a program made anywhere else lacks it, and one made from the app has it. It
+ * only lets a space stand between a function's name and its bracket, so it is
+ * not counted.
+ */
+export function sameSqlMode(a: string, b: string): boolean {
+  const words = (mode: string) =>
+    mode
+      .toUpperCase()
+      .split(',')
+      .map((word) => word.trim())
+      .filter((word) => word && word !== 'IGNORE_SPACE')
+      .sort()
+      .join(',')
+  return words(a) === words(b)
 }
 
 /**
@@ -114,7 +126,7 @@ const KIND_NAME: Record<ProgramKind, string> = {
  * definition. `definition` is what SHOW CREATE gave for it.
  */
 export function sourceScript(program: ProgramRef, definition: string, context: SourceContext): ProgramScript {
-  const kind = KIND_NAME[program.kind]
+  const kind = program.kind
   const drop = `DROP ${PROGRAM_WORD[program.kind]} IF EXISTS ${quoteProgram(program)}`
   const qualified = qualifiedDefinition(definition, program)
   // A definition this cannot put the database's name into is made in the database the session is on.
@@ -133,17 +145,18 @@ export function sourceScript(program: ProgramRef, definition: string, context: S
         'CREATE fails after the DROP has run. Take DEFINER out of the CREATE to make it with this user as its definer.',
     )
   }
-  if (context.sqlMode.program !== context.sqlMode.session) {
+  // The statement to run goes on a line of its own, where it can be copied whole.
+  if (!sameSqlMode(context.sqlMode.program, context.sqlMode.session)) {
     notes.push(
-      `It was made under another sql_mode than this connection's. To make it again the same way, run ` +
-        `SET SESSION sql_mode = ${quoteString(context.sqlMode.program, context.mode)} first.`,
+      "It was made under another sql_mode than this connection's. To make it again the same way, run this first:\n" +
+        `SET SESSION sql_mode = ${quoteString(context.sqlMode.program, context.mode)};`,
     )
   }
   if (context.timeZone && context.timeZone.program !== context.timeZone.session) {
     notes.push(
       `Its times are in the time zone ${quoteString(context.timeZone.program, context.mode)}, not this ` +
-        `connection's. To make it again with the same times, run SET SESSION time_zone = ` +
-        `${quoteString(context.timeZone.program, context.mode)} first.`,
+        "connection's. To make it again with the same times, run this first:\n" +
+        `SET SESSION time_zone = ${quoteString(context.timeZone.program, context.mode)};`,
     )
   }
   if (context.triggersAfter) {
