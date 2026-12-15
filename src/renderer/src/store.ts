@@ -20,6 +20,7 @@ import type {
   ViewChange,
 } from '@shared/driver'
 import { checkBeforeRunning, type RunPurpose } from './before-run'
+import { keepInHistory, sendHistoryNow } from './history-queue'
 import { SYSTEM_DATABASES, nodeKey } from './lib/find-in-tree'
 import { plainNumber } from './lib/format'
 import { lastQueryNumber } from './lib/kept-tabs'
@@ -434,8 +435,8 @@ function stringReading(
 
 /**
  * Puts a statement that ran in a tab, or failed to, into the history of the tab's connection,
- * as soon as it is done: the history is in the order statements finished, whichever tab ran
- * them. `database` is where it ran. A table's own statement, as its tab was opened with it,
+ * in the order statements finished, whichever tab ran them. It is saved with the statements
+ * after it, a moment later or when the run ends. `database` is where it ran. A table's own statement, as its tab was opened with it,
  * is not something to look for there.
  *
  * `sql` is the statement as it was written, with its parameters such as `${customer}`:
@@ -457,7 +458,7 @@ function remember(
     failed: result.kind === 'error',
     ...(explainAnalyze ? { explainAnalyze } : {}),
   }
-  void api.history.record([ran]).catch(() => {})
+  keepInHistory(ran)
 }
 
 /** How many changes are staged: every edited cell, every row marked to be deleted, and every new row. */
@@ -1216,6 +1217,7 @@ export const useStore = create<State>()((set, get) => {
         }))
       } finally {
         patchTab(id, { running: false, cancelRequested: false })
+        sendHistoryNow()
       }
 
       const after = tabById(id)
@@ -1389,6 +1391,7 @@ export const useStore = create<State>()((set, get) => {
         show({ kind: 'error', message: message(error), durationMs: 0, database: tab.database, transaction: false }, null)
       } finally {
         patchTab(id, { running: false, cancelRequested: false })
+        if (options.analyze) sendHistoryNow()
       }
     },
 
