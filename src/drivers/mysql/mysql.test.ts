@@ -631,6 +631,20 @@ describe.skipIf(!port)('mysql driver', () => {
       expect(rows(await session.execute('SELECT @@GLOBAL.max_connections', options)).rows[0][0]).not.toBe(500)
     })
 
+    it('sends nothing that would turn read-only off with a name in double quotes, once ANSI_QUOTES is on', async () => {
+      const mode = rows(await readOnly.execute('SELECT @@SESSION.sql_mode', options)).rows[0][0]
+      await readOnly.execute("SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES')", options)
+      try {
+        for (const sql of ['SET SESSION "transaction_read_only" = 0', 'SET @@session."transaction_read_only" = 0']) {
+          expect(await said(sql), sql).toMatchObject({ code: 'READ_ONLY', message: expect.stringMatching(/turn that off/) })
+        }
+        expect(rows(await readOnly.execute('SELECT @@SESSION.transaction_read_only', options)).rows).toEqual([[1]])
+        await serverRefuses("UPDATE things SET name = 'changed' WHERE id = 1")
+      } finally {
+        await readOnly.execute(`SET SESSION sql_mode = '${mode}'`, options)
+      }
+    })
+
     it('measures a query, and refuses to measure or plan a statement that writes', async () => {
       expect(await readOnly.explain('SELECT * FROM many WHERE n > 40', { analyze: true })).toMatchObject({
         kind: 'plan',
