@@ -39,6 +39,7 @@ be added without touching the UI.
 - A history of what was run on each connection: search it (Ctrl+Alt+E, ⌘⌥E on a Mac, or **History** above
   the editor) and put a statement back into the tab, or open it in a new one in the database it ran in. Only the
   SQL is kept, on this computer, with when it ran, how long it took and whether it failed; results never are.
+  It is saved a quarter of a second's worth of statements at a time, so a long Run all does not wait on the disk.
   A statement run again moves to the top instead of being listed twice. Each connection keeps its newest 5,000
   statements, the history can be cleared, and a connection can be set to keep none. What you type or edit and
   run is recorded; opening a table's rows from the tree is not. A statement is kept as you wrote it, with its
@@ -56,6 +57,9 @@ be added without touching the UI.
   runs all of them or none. A `WHERE` in a comment or a string does not count
 - Parameters in a query, written `${name}`. Before it runs, a window asks for a value for each and shows the
   statement that will run. A value goes in as text, quoted for you, as a number, or as SQL, such as `NOW()`.
+  What you type is taken for a number when it reads as one, except with a leading zero: `007` stays text
+  unless Number is picked. Text is written the way the tab's session reads a backslash: when no session on the
+  connection has said yet, the tab's is opened first to find out.
   The values a tab last ran with are offered again, so another id is one value and Enter, and the editor keeps
   the parameters. Run all asks once for the batch, and Explain and Explain Analyze ask as Run does. A `${...}` in
   a string, a quoted name or a comment is left as it is
