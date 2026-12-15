@@ -4,6 +4,7 @@ import { answerEveryRow, useRunQuestion } from '@/before-run'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { CodeView } from '@/editor/CodeView'
+import { focusEditor } from '@/editor/SqlEditor'
 
 /** `a`, `a and b`, `a, b and c`. */
 function listed(names: string[]): string {
@@ -34,6 +35,11 @@ export function EveryRowDialog() {
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           ;(event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-cancel]')?.focus()
+        }}
+        // Back to the editor the statements came from, which nothing would otherwise give the keyboard to.
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          focusEditor()
         }}
       >
         <DialogTitle>{only ? effect(only.change, true) : `Run all ${total} statements?`}</DialogTitle>
