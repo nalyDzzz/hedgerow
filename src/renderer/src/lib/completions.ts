@@ -492,11 +492,11 @@ function grouping(sql: string, reading: Reading): StatementCompletion[] {
   const options: StatementCompletion[] = written.map((label, index) => ({
     kind: 'grouping',
     label,
-    detail: 'not grouped yet',
+    detail: 'still to be grouped',
     boost: 70 - Math.min(index, 19),
   }))
   if (written.length > 1) {
-    options.unshift({ kind: 'grouping', label: written.join(', '), detail: 'all not grouped yet', boost: 90 })
+    options.unshift({ kind: 'grouping', label: written.join(', '), detail: 'all still to be grouped', boost: 90 })
   }
   return options
 }

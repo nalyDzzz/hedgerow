@@ -29,7 +29,11 @@ be added without touching the UI.
   know first, such as a definer this user cannot make it for, or an sql_mode other than the connection's.
   Right-click a procedure or a function to run it: a tab opens with a call that has the name of each
   parameter where its value goes, and fails until values are put in. Drop asks first, as it does for a table
-- A SQL editor with MySQL syntax, schema-aware autocomplete and multiple tabs
+- A SQL editor with MySQL syntax, schema-aware autocomplete and multiple tabs. After `JOIN`, autocomplete offers
+  whole joins made from the foreign keys of the tables already named, such as
+  `customers c ON c.id = o.customer_id`, with an alias when the statement gives its tables aliases. After `ON` it
+  offers the condition alone, and after `GROUP BY` in a query that adds rows up, the columns of the select list
+  that still have to be grouped
 - Query tabs that outlast the app: close Hedgerow, or let it restart for an update, and the tabs come back with
   their SQL and row limit, on the same connections and databases. Results are not kept, nor the values given
   for parameters, and a tab that comes back has run nothing. A tab on a connection that was deleted does not
