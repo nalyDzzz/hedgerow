@@ -246,6 +246,8 @@ export type SchemaDialogState =
   | { kind: 'alter'; connectionId: string; table: TableRef }
   | { kind: 'rename' | 'truncate' | 'drop'; connectionId: string; table: TableRef; view: boolean }
   | { kind: 'dropProgram'; connectionId: string; program: ProgramRef }
+  /** Rows read from a file, into a new table in `database`, or into `table` when there is one. */
+  | { kind: 'import'; connectionId: string; database: string; table: string | null }
 
 /** How running the statements of a change to a table went. */
 export type SchemaOutcome =
@@ -424,6 +426,8 @@ interface State {
   describeTable(connectionId: string, table: TableRef): Promise<TableDesign>
   /** The statements that would make a change to a table, with what they lose. Runs nothing. */
   planSchemaChange(connectionId: string, change: SchemaChange): Promise<SchemaPlan>
+  /** What importing rows into a table cannot promise, such as taking them back. Changes nothing. */
+  importWarnings(connectionId: string, table: TableRef): Promise<string[]>
   /**
    * Runs those statements one after the other on a session of their own, and
    * stops at the first that fails. The tree is read again afterwards either way.
@@ -1941,6 +1945,10 @@ export const useStore = create<State>()((set, get) => {
 
     planSchemaChange(connectionId, change) {
       return onTreeSession(connectionId, (sessionId) => api.sessions.planSchemaChange(sessionId, change))
+    },
+
+    importWarnings(connectionId, table) {
+      return onTreeSession(connectionId, (sessionId) => api.sessions.importWarnings(sessionId, table))
     },
 
     async applySchemaChange(connectionId, database, statements) {
