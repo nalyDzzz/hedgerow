@@ -43,7 +43,7 @@ export function StatusBar() {
         <span className="mr-2">New query</span>
         <Key>{MOD}</Key>
         <Key>P</Key>
-        <span>Find a table</span>
+        <span>Find a table or routine</span>
       </span>
       {version && (
         <button

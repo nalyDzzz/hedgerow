@@ -323,11 +323,16 @@ function ProgramNode({
           <TreeRow
             depth={3}
             icon={<Icon className="size-3.5 shrink-0 text-muted-foreground" />}
-            label={<Highlight name={program.name} find={find} />}
-            trailing={
-              // The name matters more than what is said beside it, which the tooltip says in full.
-              <span className="min-w-0 max-w-[30%] truncate font-mono text-[10.5px] text-faint">
-                {programDetail(program)}
+            label={
+              // The name matters more than what is said beside it, which the tooltip says in full,
+              // so the detail gives up its room first.
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="max-w-full shrink-0 truncate">
+                  <Highlight name={program.name} find={find} />
+                </span>
+                <span className="ml-auto min-w-0 truncate font-mono text-[10.5px] text-faint">
+                  {programDetail(program)}
+                </span>
               </span>
             }
             title={`${programSummary(program)}\nDouble-click to open its definition, right-click for more.`}
@@ -830,7 +835,7 @@ export function Sidebar() {
     search.items.length > 0
       ? `${foundCount(search.items)}. ↑ ↓ to pick one, Enter to open it.`
       : !searched
-        ? 'Open a connection to search its tables.'
+        ? 'Open a connection to search its tables and routines.'
         : foundIn.some((each) => each.reading.length > 0)
           ? 'Reading tables to search them…'
           : foundIn.some((each) => each.unread.length > 0)
