@@ -16,6 +16,7 @@ interface Row {
   tls: string
   ca: string
   hue: number
+  keep_history: number
 }
 
 /**
@@ -43,13 +44,18 @@ export class ConnectionStore {
         tls        TEXT NOT NULL DEFAULT 'disabled',
         ca         TEXT NOT NULL DEFAULT '',
         hue        INTEGER NOT NULL DEFAULT 250,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        keep_history INTEGER NOT NULL DEFAULT 1
       )
     `)
     // A file made by an earlier version has no column for the certificate authorities.
     const columns = this.db.prepare('PRAGMA table_info(connections)').all() as unknown as { name: string }[]
     if (!columns.some((column) => column.name === 'ca')) {
       this.db.exec("ALTER TABLE connections ADD COLUMN ca TEXT NOT NULL DEFAULT ''")
+    }
+    // Nor one for whether a connection keeps a history of what is run on it. Every connection did.
+    if (!columns.some((column) => column.name === 'keep_history')) {
+      this.db.exec('ALTER TABLE connections ADD COLUMN keep_history INTEGER NOT NULL DEFAULT 1')
     }
   }
 
@@ -77,12 +83,13 @@ export class ConnectionStore {
 
     this.db
       .prepare(
-        `INSERT INTO connections (id, name, driver, host, port, user, password, database, tls, ca, hue, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO connections (id, name, driver, host, port, user, password, database, tls, ca, hue, created_at, keep_history)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            name = excluded.name, driver = excluded.driver, host = excluded.host,
            port = excluded.port, user = excluded.user, password = excluded.password,
-           database = excluded.database, tls = excluded.tls, ca = excluded.ca, hue = excluded.hue`,
+           database = excluded.database, tls = excluded.tls, ca = excluded.ca, hue = excluded.hue,
+           keep_history = excluded.keep_history`,
       )
       .run(
         id,
@@ -97,6 +104,7 @@ export class ConnectionStore {
         input.ca ?? '',
         input.hue,
         Date.now(),
+        (input.keepHistory ?? (existing ? existing.keep_history !== 0 : true)) ? 1 : 0,
       )
 
     return this.toSaved(this.row(id)!)
@@ -123,6 +131,12 @@ export class ConnectionStore {
         ca: row.ca || undefined,
       },
     }
+  }
+
+  /** Whether statements run on this connection go into its history. False for one that no longer exists. */
+  keepsHistory(id: string): boolean {
+    const row = this.row(id)
+    return row !== undefined && row.keep_history !== 0
   }
 
   /** The stored password, for testing an edited connection whose password field was left alone. */
@@ -155,6 +169,7 @@ export class ConnectionStore {
       ca: row.ca,
       hue: row.hue,
       hasPassword: row.password !== null || this.unsavedPasswords.has(row.id),
+      keepHistory: row.keep_history !== 0,
     }
   }
 }
