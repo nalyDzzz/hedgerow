@@ -7,6 +7,10 @@ import type { StatementResult } from '@shared/driver'
 const api = vi.hoisted(() => {
   const api = {
     platform: 'win32',
+    connections: {
+      save: vi.fn(async (input: SavedConnection) => input),
+      list: vi.fn(async () => [{ ...connection, readOnly: true }]),
+    },
     sessions: {
       open: vi.fn(async () => ({ sessionId: 'session', serverVersion: '8.4.0', database: 'shop', backslashEscapes: true })),
       execute: vi.fn(
@@ -46,6 +50,7 @@ const connection: SavedConnection = {
   hue: 150,
   hasPassword: false,
   keepHistory: true,
+  readOnly: false,
 }
 
 const kept = (more: Partial<KeptTab> = {}): KeptTab => ({
@@ -75,6 +80,35 @@ describe('a tab that comes back', () => {
     })
     expect(useStore.getState().tabs.map((tab) => tab.rowLimit)).toEqual([1000, 1000])
     expect(ROW_LIMITS).toContain(1000)
+  })
+})
+
+describe('making a connection read-only', () => {
+  it('closes a writable tab even when the tree has no session', async () => {
+    const state = useStore.getState()
+    state.restoreTabs({ tabs: [kept()], activeTabId: 'tab' })
+    await state.run('tab', ['SELECT 1'])
+    expect(useStore.getState().live.local).toBeUndefined()
+    await state.saveConnection({ ...connection, readOnly: true })
+    expect(api.sessions.close).toHaveBeenCalledWith('session')
+    expect(useStore.getState().tabs[0].sessionId).toBeNull()
+    await state.run('tab', ['SELECT 2'])
+    expect(api.sessions.open).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not run a pending query on a session opened with the old settings', async () => {
+    const state = useStore.getState()
+    state.restoreTabs({ tabs: [kept()], activeTabId: 'tab' })
+    let finishOpening!: (info: Awaited<ReturnType<typeof api.sessions.open>>) => void
+    api.sessions.open.mockReturnValueOnce(new Promise((resolve) => { finishOpening = resolve }))
+    const run = state.run('tab', ['UPDATE people SET name = 1 WHERE id = 1'])
+    await vi.waitFor(() => expect(api.sessions.open).toHaveBeenCalledOnce())
+    await state.saveConnection({ ...connection, readOnly: true })
+    finishOpening({ sessionId: 'old', serverVersion: '8.4.0', database: 'shop', backslashEscapes: true })
+    await run
+    expect(api.sessions.close).toHaveBeenCalledWith('old')
+    expect(api.sessions.execute).not.toHaveBeenCalled()
+    expect(useStore.getState().tabs[0].sessionId).toBeNull()
   })
 })
 

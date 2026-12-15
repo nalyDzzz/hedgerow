@@ -670,13 +670,18 @@ export const useStore = create<State>()((set, get) => {
       ),
     }))
 
-  /** The tab's own session, opened on first use. Null when the tab was closed while it opened. */
+  // Disconnect also invalidates a session that has not finished opening with the old settings.
+  const disconnected = new Map<string, number>()
+
+  /** The tab's own session, opened on first use. Null if closed or disconnected while it opened. */
   const sessionFor = async (id: string): Promise<string | null> => {
     const tab = tabById(id)
     if (!tab) return null
     if (tab.sessionId) return tab.sessionId
+    const before = disconnected.get(tab.connectionId)
+    const stale = () => !tabById(id) || before !== disconnected.get(tab.connectionId)
     const info = await api.sessions.open(tab.connectionId, tab.database ?? undefined)
-    if (!tabById(id)) {
+    if (stale()) {
       void api.sessions.close(info.sessionId)
       return null
     }
@@ -976,7 +981,7 @@ export const useStore = create<State>()((set, get) => {
       // If where or how we connect changed, sessions opened with the old settings are stale. That includes
       // whether they are read-only: the next session each tab opens is opened as the connection now says.
       const reconnect = before !== undefined && reconnects(before, input)
-      if (reconnect && get().live[saved.id]) await get().disconnect(saved.id)
+      if (reconnect) await get().disconnect(saved.id)
       return saved
     },
 
@@ -1015,10 +1020,10 @@ export const useStore = create<State>()((set, get) => {
     },
 
     async disconnect(id) {
-      const live = get().live[id]
-      if (!live) return
+      // A query can reopen its tab's session while the tree is still disconnected.
+      disconnected.set(id, (disconnected.get(id) ?? 0) + 1)
       const sessions = [
-        live.sessionId,
+        get().live[id]?.sessionId,
         ...get()
           .tabs.filter((tab) => tab.connectionId === id)
           .map((tab) => tab.sessionId),
@@ -1222,7 +1227,8 @@ export const useStore = create<State>()((set, get) => {
         for (const [index, sql] of statements.entries()) {
           // Stop may have been pressed while the session was still opening. A tab that was closed is stopped too:
           // its session is being closed, and a statement sent before that lands would still run.
-          if (tabById(id)?.cancelRequested ?? true) break
+          const currentTab = tabById(id)
+          if (currentTab?.sessionId !== sessionId || currentTab.cancelRequested) break
           current = index
           const result = await api.sessions.execute(sessionId, sql, { rowLimit: tab.rowLimit })
           // The result says that the connection was lost. The next run opens another.
