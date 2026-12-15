@@ -3,6 +3,7 @@ import type { ConnectionInput, KeptTabs, RanStatement, SavedConnection } from '@
 import type {
   CellValue,
   DatabaseInfo,
+  ProgramRef,
   RowChange,
   RowsResult,
   SaveResult,
@@ -18,7 +19,9 @@ import { SYSTEM_DATABASES, nodeKey } from './lib/find-in-tree'
 import { plainNumber } from './lib/format'
 import { lastQueryNumber } from './lib/kept-tabs'
 import type { LocalOrder } from './lib/order'
+import { commentLines, programTabText } from './lib/programs'
 import { changesSchema } from './lib/sql'
+import { MOD, shortcut } from './lib/utils'
 
 const api = window.api
 
@@ -193,6 +196,7 @@ export type SchemaDialogState =
   | { kind: 'create'; connectionId: string; database: string }
   | { kind: 'alter'; connectionId: string; table: TableRef }
   | { kind: 'rename' | 'truncate' | 'drop'; connectionId: string; table: TableRef; view: boolean }
+  | { kind: 'dropProgram'; connectionId: string; program: ProgramRef }
 
 /** How running the statements of a change to a table went. */
 export type SchemaOutcome =
@@ -264,6 +268,12 @@ interface State {
    * and do not connect: that is up to whoever shows them.
    */
   restoreTabs(kept: KeptTabs): void
+  /**
+   * Opens a tab on statements the driver writes for a procedure, function,
+   * trigger or event: with `source` the ones that make it again as it is, to be
+   * changed and run, and with `call` the ones that run it. Nothing is run.
+   */
+  openProgram(connectionId: string, program: ProgramRef, purpose: 'source' | 'call'): Promise<void>
   closeTab(id: string): void
   setActiveTab(id: string): void
   setTabSql(id: string, sql: string): void
@@ -947,6 +957,26 @@ export const useStore = create<State>()((set, get) => {
         if (state.activeTabId) return { tabs }
         const showing = restored.find((tab) => tab.id === kept.activeTabId) ?? restored[0]
         return { tabs, activeTabId: showing.id, focusedConnectionId: showing.connectionId }
+      })
+    },
+
+    async openProgram(connectionId, program, purpose) {
+      let sql: string
+      try {
+        const script = await onTreeSession(connectionId, (sessionId) =>
+          purpose === 'source'
+            ? api.sessions.programSource(sessionId, program)
+            : api.sessions.programCall(sessionId, program),
+        )
+        sql = programTabText(script, shortcut(MOD, 'Shift', 'Enter'))
+      } catch (error) {
+        // Said where the statements would have been, which is where they were looked for.
+        sql = `${commentLines(`The statements for ${program.name} could not be written: ${message(error)}`)}\n`
+      }
+      createTab(connectionId, {
+        database: program.database,
+        title: purpose === 'call' ? `${program.name}()` : program.name,
+        sql,
       })
     },
 

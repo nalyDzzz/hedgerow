@@ -1,16 +1,21 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  Braces,
+  CalendarClock,
   ChevronRight,
   Database,
   Eraser,
   Eye,
+  FileCode,
   KeyRound,
   LoaderCircle,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   Rows3,
   Search,
+  SquareFunction,
   SquareTerminal,
   Table2,
   TableProperties,
@@ -18,9 +23,11 @@ import {
   Trash2,
   Unplug,
   X,
+  Zap,
+  type LucideIcon,
 } from 'lucide-react'
 import type { SavedConnection } from '@shared/api'
-import type { TableInfo } from '@shared/driver'
+import type { ProgramInfo, ProgramKind, TableInfo } from '@shared/driver'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import {
@@ -31,15 +38,17 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/menu'
 import {
+  foundCount,
+  foundKey,
   matchAt,
   nodeKey,
   searchTree,
   treeOrder,
   type FoundConnection,
   type FoundDatabase,
-  type FoundTable,
 } from '@/lib/find-in-tree'
 import { plural } from '@/lib/format'
+import { PROGRAM_GROUPS, programDetail, programSummary } from '@/lib/programs'
 import { tintStyle } from '@/lib/hues'
 import { MOD, cn, isMac, modalOpen, shortcut } from '@/lib/utils'
 import { SYSTEM_DATABASES, useStore, type LiveConnection } from '@/store'
@@ -47,7 +56,12 @@ import { SYSTEM_DATABASES, useStore, type LiveConnection } from '@/store'
 /** Up to this many databases that have not been read are read as soon as a search needs them. More wait to be asked for. */
 const READ_FOR_SEARCH = 20
 
-const tableKey = (found: FoundTable) => nodeKey.table(found.connectionId, found.database, found.table)
+const PROGRAM_ICONS: Record<ProgramKind, LucideIcon> = {
+  procedure: Braces,
+  function: SquareFunction,
+  trigger: Zap,
+  event: CalendarClock,
+}
 
 /** The element id of a row in the tree, so that the search box can point at the row it is on. */
 const rowId = (key: string) => `tree-row-${encodeURIComponent(key)}`
@@ -274,6 +288,136 @@ function TableNode({
   )
 }
 
+function ProgramNode({
+  connectionId,
+  database,
+  program,
+  find,
+}: {
+  connectionId: string
+  database: string
+  program: ProgramInfo
+  find: string
+}) {
+  const key = nodeKey.program(connectionId, database, program.kind, program.name)
+  const selected = useStore((state) => state.selectedNode === key)
+  const { toggleNode, selectNode, openProgram, setSchemaDialog } = useStore.getState()
+  const ref = { database, kind: program.kind, name: program.name }
+  const Icon = PROGRAM_ICONS[program.kind]
+  const runs = program.kind === 'procedure' || program.kind === 'function'
+  const off = program.kind === 'event' && !program.enabled
+  const open = (purpose: 'source' | 'call') => {
+    // Found by a search, it is where the tree shows it once the search is cleared.
+    if (find) {
+      toggleNode(nodeKey.connection(connectionId), true)
+      toggleNode(nodeKey.database(connectionId, database), true)
+      toggleNode(nodeKey.group(connectionId, database, program.kind), true)
+    }
+    void openProgram(connectionId, ref, purpose)
+  }
+
+  return (
+    <ContextMenu onOpenChange={(shown) => shown && selectNode(key)}>
+      <ContextMenuTrigger asChild>
+        <div>
+          <TreeRow
+            depth={3}
+            icon={<Icon className="size-3.5 shrink-0 text-muted-foreground" />}
+            label={<Highlight name={program.name} find={find} />}
+            trailing={
+              // The name matters more than what is said beside it, which the tooltip says in full.
+              <span className="min-w-0 max-w-[30%] truncate font-mono text-[10.5px] text-faint">
+                {programDetail(program)}
+              </span>
+            }
+            title={`${programSummary(program)}\nDouble-click to open its definition, right-click for more.`}
+            dimmed={off}
+            selected={selected}
+            node={key}
+            onClick={() => selectNode(key)}
+            onDoubleClick={() => open('source')}
+          />
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => open('source')}>
+          <FileCode />
+          Open definition
+        </ContextMenuItem>
+        {runs && (
+          <ContextMenuItem onSelect={() => open('call')}>
+            <Play />
+            Run…
+          </ContextMenuItem>
+        )}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          destructive
+          disabled={SYSTEM_DATABASES.has(database)}
+          onSelect={() => setSchemaDialog({ kind: 'dropProgram', connectionId, program: ref })}
+        >
+          <Trash2 />
+          Drop {program.kind}…
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+/** The procedures of a database, or its functions, triggers or events, under a row of their own. */
+function ProgramGroup({
+  connectionId,
+  database,
+  kind,
+  label,
+  programs,
+  find,
+  held,
+}: {
+  connectionId: string
+  database: string
+  kind: ProgramKind
+  label: string
+  programs: ProgramInfo[]
+  find: string
+  /** True while a search shows what it found in the group. It stays open, and shows only those. */
+  held: boolean
+}) {
+  const key = nodeKey.group(connectionId, database, kind)
+  const stored = useStore((state) => Boolean(state.expanded[key]))
+  const selected = useStore((state) => state.selectedNode === key)
+  const { toggleNode, selectNode } = useStore.getState()
+  const expanded = held || stored
+  const Icon = PROGRAM_ICONS[kind]
+
+  return (
+    <>
+      <TreeRow
+        depth={2}
+        expanded={expanded}
+        icon={<Icon className="size-3.5 shrink-0 text-muted-foreground" />}
+        label={label}
+        trailing={<span className="text-[10.5px] tabular-nums text-faint">{programs.length}</span>}
+        title={`${label} of ${database}`}
+        selected={selected}
+        node={key}
+        onToggle={held ? undefined : () => toggleNode(key)}
+        onClick={() => selectNode(key)}
+      />
+      {expanded &&
+        programs.map((program) => (
+          <ProgramNode
+            key={program.name}
+            connectionId={connectionId}
+            database={database}
+            program={program}
+            find={find}
+          />
+        ))}
+    </>
+  )
+}
+
 function DatabaseNode({
   connectionId,
   database,
@@ -298,12 +442,18 @@ function DatabaseNode({
   const selected = useStore((state) => state.selectedNode === key)
   const { toggleNode, selectNode, loadSchema, newTab, setSchemaDialog } = useStore.getState()
   const schema = live.schemas[database]
-  // Tables a search found are shown open, and only they. A database found by its own name alone starts
-  // closed, whatever it was before the search, and opening it shows all its tables until the search ends.
-  const narrowed = found !== undefined && found.tables.length > 0
+  // What a search found is shown open, and only that. A database found by its own name alone starts
+  // closed, whatever it was before the search, and opening it shows all it holds until the search ends.
+  const narrowed = found !== undefined && (found.tables.length > 0 || found.programs.length > 0)
   const expanded = narrowed || (found ? openedInFind.has(key) : stored)
   const shown = useMemo(() => (narrowed ? new Set(found.tables) : null), [narrowed, found])
   const tables = shown ? (schema?.tables ?? []).filter((table) => shown.has(table.name)) : schema?.tables
+  const programs = useMemo(() => {
+    const all = schema?.programs ?? []
+    if (!narrowed) return all
+    const wanted = new Set(found.programs.map(({ kind, name }) => JSON.stringify([kind, name])))
+    return all.filter(({ kind, name }) => wanted.has(JSON.stringify([kind, name])))
+  }, [schema?.programs, narrowed, found])
 
   return (
     <>
@@ -367,6 +517,24 @@ function DatabaseNode({
         tables?.map((table) => (
           <TableNode key={table.name} connectionId={connectionId} database={database} table={table} find={find} />
         ))}
+      {expanded &&
+        PROGRAM_GROUPS.map(({ kind, label }) => {
+          const members = programs.filter((program) => program.kind === kind)
+          // A group with nothing in it is left out, as a database without tables has no table rows.
+          if (members.length === 0) return null
+          return (
+            <ProgramGroup
+              key={kind}
+              connectionId={connectionId}
+              database={database}
+              kind={kind}
+              label={label}
+              programs={members}
+              find={find}
+              held={narrowed}
+            />
+          )
+        })}
     </>
   )
 }
@@ -552,15 +720,15 @@ export function Sidebar() {
     return typed === find ? search : searchFor(typed)
   }
   /**
-   * The table the arrow keys are on: the one selected in the tree, when it is among
-   * those found, and otherwise the first. It is the tree's selection and nothing
-   * else, so there is no second piece of state to keep in step with it.
+   * The table or program the arrow keys are on: the one selected in the tree, when it
+   * is among those found, and otherwise the first. It is the tree's selection and
+   * nothing else, so there is no second piece of state to keep in step with it.
    */
   const selectedNode = useStore((state) => state.selectedNode)
-  const currentAt = Math.max(0, search.tables.findIndex((table) => tableKey(table) === selectedNode))
-  const currentKey = search.tables[currentAt] ? tableKey(search.tables[currentAt]) : null
+  const currentAt = Math.max(0, search.items.findIndex((item) => foundKey(item) === selectedNode))
+  const currentKey = search.items[currentAt] ? foundKey(search.items[currentAt]) : null
 
-  // A search that leaves the selection out selects the first table it found. Either way the tree keeps it in view.
+  // A search that leaves the selection out selects the first thing it found. Either way the tree keeps it in view.
   useEffect(() => {
     if (!find || !currentKey) return
     if (useStore.getState().selectedNode !== currentKey) selectNode(currentKey)
@@ -605,24 +773,30 @@ export function Sidebar() {
       return next
     })
 
-  /** Moves to the next table found, or the one before, from the table selected or else the first. */
+  /** Moves to the next thing found, or the one before, from the one selected or else the first. */
   const step = (by: 1 | -1) => {
-    const { tables } = latestSearch()
-    if (tables.length === 0) return
+    const { items } = latestSearch()
+    if (items.length === 0) return
     const selected = useStore.getState().selectedNode
-    const at = Math.max(0, tables.findIndex((table) => tableKey(table) === selected))
-    selectNode(tableKey(tables[(at + by + tables.length) % tables.length]))
+    const at = Math.max(0, items.findIndex((item) => foundKey(item) === selected))
+    selectNode(foundKey(items[(at + by + items.length) % items.length]))
   }
+  /** Opens what the arrow keys are on: a table's rows, or a program's definition. */
   const openCurrent = () => {
-    const { tables } = latestSearch()
+    const { items } = latestSearch()
     const selected = useStore.getState().selectedNode
-    const target = tables.find((table) => tableKey(table) === selected) ?? tables[0]
+    const target = items.find((item) => foundKey(item) === selected) ?? items[0]
     if (!target) return
-    const { connectionId, database, table } = target
-    const { toggleNode, newTab } = useStore.getState()
+    const { connectionId, database, kind, name } = target
+    const { toggleNode, newTab, openProgram } = useStore.getState()
     toggleNode(nodeKey.connection(connectionId), true)
     toggleNode(nodeKey.database(connectionId, database), true)
-    newTab(connectionId, { database, title: table, table: { database, table }, run: true })
+    if (kind === 'table') {
+      newTab(connectionId, { database, title: name, table: { database, table: name }, run: true })
+    } else {
+      toggleNode(nodeKey.group(connectionId, database, kind), true)
+      void openProgram(connectionId, { database, kind, name }, 'source')
+    }
   }
   const searched = connections.some((connection) => live[connection.id]?.status === 'connected')
 
@@ -653,17 +827,17 @@ export function Sidebar() {
   )
   const foundIn = [...search.connections.values()]
   const summary =
-    search.tables.length > 0
-      ? `${plural(search.tables.length, 'table')}. ↑ ↓ to pick one, Enter to open it.`
+    search.items.length > 0
+      ? `${foundCount(search.items)}. ↑ ↓ to pick one, Enter to open it.`
       : !searched
         ? 'Open a connection to search its tables.'
         : foundIn.some((each) => each.reading.length > 0)
           ? 'Reading tables to search them…'
           : foundIn.some((each) => each.unread.length > 0)
-            ? 'No table names hold that in the databases read so far.'
+            ? 'No table or routine names hold that in the databases read so far.'
             : foundIn.some((each) => each.databases.size > 0)
-              ? 'No table names hold that, only database names.'
-              : 'No table names hold that.'
+              ? 'No table or routine names hold that, only database names.'
+              : 'No table or routine names hold that.'
 
   return (
     <nav className="flex h-full min-w-0 flex-col bg-card" aria-label="Connections">
@@ -693,11 +867,11 @@ export function Sidebar() {
               ref={findBox}
               value={findText}
               spellCheck={false}
-              aria-label="Find a table"
+              aria-label="Find a table or routine"
               aria-controls={treeId}
-              // Focus stays here while the arrow keys move through the tables found, so this says which one they are on.
+              // Focus stays here while the arrow keys move through what was found, so this says which one they are on.
               aria-activedescendant={find && currentKey ? rowId(currentKey) : undefined}
-              placeholder={`Find a table (${shortcut(MOD, 'P')})`}
+              placeholder={`Find a table or routine (${shortcut(MOD, 'P')})`}
               className="selectable h-full min-w-0 flex-1 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-faint"
               onChange={(event) => {
                 setFindText(event.target.value)
