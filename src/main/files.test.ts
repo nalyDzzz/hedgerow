@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Files, fileName, writeWhole } from './files'
+import { Files, fileName, readWhole, writeWhole } from './files'
 
 let folder: string
 
@@ -14,16 +14,22 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true })
 })
 
-/** Files with stand-ins for the system's windows: the save window answers each call with the next of `answers`. */
+/** Files with stand-ins for the system's windows: each answers a call with the next of `answers`. */
 function files(answers: (string | null)[]) {
-  const asked: Electron.SaveDialogOptions[] = []
+  /** What each window was opened with. */
+  const asked: { title?: string; defaultPath?: string; filters?: Electron.FileFilter[]; properties?: string[] }[] = []
   const shown: string[] = []
   const made = new Files({
     dialog: {
       showSaveDialog: (async (...args: unknown[]) => {
-        asked.push(args.at(-1) as Electron.SaveDialogOptions)
+        asked.push(args.at(-1) as (typeof asked)[number])
         const answer = answers.shift() ?? null
         return { canceled: answer === null, filePath: answer ?? '' }
+      }) as never,
+      showOpenDialog: (async (...args: unknown[]) => {
+        asked.push(args.at(-1) as (typeof asked)[number])
+        const answer = answers.shift() ?? null
+        return { canceled: answer === null, filePaths: answer === null ? [] : [answer] }
       }) as never,
     },
     shell: { showItemInFolder: (path: string) => void shown.push(path) },
@@ -103,5 +109,41 @@ describe('writing a file whole', () => {
     await mkdir(path)
     await expect(writeWhole(path, 'text')).rejects.toThrow(/^taken could not be written/)
     expect((await readdir(folder)).sort()).toEqual(['kept.txt', 'taken'])
+  })
+})
+
+describe('opening a file', () => {
+  const asking = { title: 'Import a CSV file', kinds: [{ name: 'CSV', extensions: ['csv', 'tsv'] }] }
+
+  it('reads the file the person chose, whole, as bytes', async () => {
+    const path = join(folder, 'people.csv')
+    await writeFile(path, Buffer.from([0xef, 0xbb, 0xbf, 0x61, 0x0d, 0x0a]))
+    const { made, asked } = files([path])
+    const opened = await made.open(asking)
+    expect(opened).toMatchObject({ path, name: 'people.csv' })
+    expect([...opened!.bytes]).toEqual([0xef, 0xbb, 0xbf, 0x61, 0x0d, 0x0a])
+    expect(asked[0]).toMatchObject({ title: 'Import a CSV file', properties: ['openFile'] })
+    expect(asked[0].filters?.at(-1)).toEqual({ name: 'All files', extensions: ['*'] })
+  })
+
+  it('reads nothing when no file was chosen', async () => {
+    expect(await files([null]).made.open(asking)).toBeNull()
+  })
+
+  it('starts in the folder a file was last saved to or opened from', async () => {
+    const path = join(folder, 'saved.csv')
+    const { made, asked } = files([path, null])
+    await made.saveText(request, 'x')
+    await made.open(asking)
+    expect(asked[1].defaultPath).toBe(folder)
+  })
+
+  it('says why a file cannot be read, and refuses one too large to read whole', async () => {
+    await expect(readWhole(join(folder, 'gone.csv'))).rejects.toThrow(/^gone\.csv could not be read\./)
+    const path = join(folder, 'big.csv')
+    await writeFile(path, Buffer.alloc(3 * 1024 * 1024))
+    await expect(readWhole(path, 2 * 1024 * 1024)).rejects.toThrow(
+      'big.csv is 3 MB. Hedgerow reads a file whole, and takes files of up to 2 MB.',
+    )
   })
 })

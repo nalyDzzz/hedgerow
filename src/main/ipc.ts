@@ -119,6 +119,8 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
       planSchemaChange: (sessionId, change) => host.call('planSchemaChange', sessionId, change),
       programSource: (sessionId, program) => host.call('programSource', sessionId, program),
       programCall: (sessionId, program) => host.call('programCall', sessionId, program),
+      importRows: (sessionId, request) => host.call('importRows', sessionId, request),
+      importWarnings: (sessionId, table) => host.call('importWarnings', sessionId, table),
     },
 
     drivers: {
@@ -173,6 +175,7 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
     files: {
       saveText: (request, text) => files.saveText(request, text),
       show: async (path) => files.show(path),
+      open: (request) => files.open(request),
     },
   }
 
