@@ -45,6 +45,12 @@ export interface SavedConnection {
   hasPassword: boolean
   /** Whether the statements run on this connection go into its history. */
   keepHistory: boolean
+  /**
+   * True when nothing is to change the database through this connection. Its
+   * sessions are opened read-only, so the server refuses what writes, and the
+   * app offers nothing that would.
+   */
+  readOnly: boolean
 }
 
 export interface ConnectionInput {
@@ -64,6 +70,8 @@ export interface ConnectionInput {
   hue: ConnectionHue
   /** As in `SavedConnection`. Left out, a new connection keeps a history and one that was saved stays as it was. */
   keepHistory?: boolean
+  /** As in `SavedConnection`. Left out, a new connection can write and one that was saved stays as it was. */
+  readOnly?: boolean
 }
 
 /** A certificate file that was chosen, or why it cannot be used. Null when no file was chosen. */

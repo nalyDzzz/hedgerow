@@ -685,6 +685,87 @@ export function locksRows(sql: string): boolean {
   })
 }
 
+/** Said of a statement that could make a read-only session able to write. */
+const LIFTS_READ_ONLY = 'This connection is read-only, and this statement could turn that off.'
+/** Said of a statement that changes how the server runs, for every connection. */
+const CHANGES_SETTINGS = "This connection is read-only, and this statement changes the server's settings."
+/** The first words of statements that act on the server itself, which a read-only transaction does not stop. */
+const SERVER_STATEMENTS = new Set(['BINLOG', 'CHANGE', 'CLONE', 'FLUSH', 'KILL', 'PURGE', 'RESET', 'RESTART', 'SHUTDOWN'])
+/** What START and STOP start and stop, when it is replication. */
+const REPLICATION = ['REPLICA', 'SLAVE', 'GROUP_REPLICATION']
+/** The scopes of a setting that reach past this session. */
+const SERVER_SCOPES = ['GLOBAL', 'PERSIST', 'PERSIST_ONLY']
+/** The settings that say whether a session's transactions may write. */
+const ACCESS_MODE = new Set(['TRANSACTION_READ_ONLY', 'TX_READ_ONLY'])
+
+/**
+ * Why a session that was opened read-only must not run a statement, in a
+ * sentence fit to show a person as-is. Null when it may: the server itself
+ * refuses whatever would write to a table, change what the database holds or
+ * change an account. This is what it lets through all the same: a statement
+ * that turns the read-only mode off, for the session or for one transaction; a
+ * prepared statement, whose text is read only when it runs; a change to the
+ * server's settings; administering the server, such as KILL, FLUSH or
+ * replication; and writing a file on the server.
+ */
+export function readOnlyRefusal(sql: string): string | null {
+  for (const list of readings(sql)) {
+    const { symbol, word } = tokenTests(list)
+    const first = list[0]?.kind === 'word' ? list[0].text.toUpperCase() : ''
+    /** True when READ WRITE is among the characteristics of a transaction the statement starts or sets. */
+    const readWrite = () => list.some((_, at) => word(at, 'READ') && word(at + 1, 'WRITE'))
+
+    if (first === 'START' && word(1, 'TRANSACTION') && readWrite()) return LIFTS_READ_ONLY
+    if (first === 'PREPARE') {
+      return (
+        'This connection is read-only, and a prepared statement is only read when it runs, so it could change ' +
+        'the database or turn read-only off unseen.'
+      )
+    }
+    const what =
+      (first === 'START' || first === 'STOP') && word(1, ...REPLICATION)
+        ? `${first} ${list[1].text.toUpperCase()}`
+        : first === 'LOCK' && word(1, 'INSTANCE')
+          ? 'LOCK INSTANCE'
+          : SERVER_STATEMENTS.has(first)
+            ? first
+            : null
+    if (what) return `This connection is read-only, and ${what} acts on the server itself.`
+    if (first !== 'SET') continue
+
+    // SET [GLOBAL | SESSION | ...] TRANSACTION characteristic, ...
+    const scope = word(1, ...SERVER_SCOPES, 'SESSION', 'LOCAL') ? 2 : 1
+    if (word(scope, 'TRANSACTION')) {
+      if (word(1, ...SERVER_SCOPES)) return CHANGES_SETTINGS
+      if (readWrite()) return LIFTS_READ_ONLY
+      continue
+    }
+    // Setting whether transactions may write, at any scope and in any form: `SESSION transaction_read_only = 0`,
+    // `@@transaction_read_only := 0`, and MariaDB's `SET STATEMENT transaction_read_only = 0 FOR ...`.
+    const setsAccessMode = list.some(
+      (token, at) =>
+        (token.kind === 'word' || token.kind === 'name') &&
+        ACCESS_MODE.has(token.text.toUpperCase()) &&
+        (symbol(at + 1, '=') || (symbol(at + 1, ':') && symbol(at + 2, '='))),
+    )
+    if (setsAccessMode) return LIFTS_READ_ONLY
+    // Assignments are separated by commas outside brackets. One that names a scope past the session changes the
+    // server: `GLOBAL max_connections = 10`, `@@PERSIST.max_connections = 10`.
+    let depth = 0
+    for (let at = 1; at < list.length; at++) {
+      if (symbol(at, '(')) depth += 1
+      else if (symbol(at, ')')) depth -= 1
+      const starts = at === 1 || (depth === 0 && symbol(at - 1, ','))
+      if (!starts) continue
+      if (word(at, ...SERVER_SCOPES)) return CHANGES_SETTINGS
+      if (symbol(at, '@') && symbol(at + 1, '@') && word(at + 2, ...SERVER_SCOPES) && symbol(at + 3, '.')) {
+        return CHANGES_SETTINGS
+      }
+    }
+  }
+  return writesFile(sql) ? 'This connection is read-only, and this statement writes a file on the server.' : null
+}
+
 /** A statement without the space and the semicolons after it, ready to have something put after it or around it. */
 export function statementBody(sql: string): string {
   return sql.replace(/[\s;]+$/, '')

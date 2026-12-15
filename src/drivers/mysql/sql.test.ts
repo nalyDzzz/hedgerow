@@ -22,6 +22,7 @@ import {
   parameterPlaces,
   quoteIdentifier,
   quoteString,
+  readOnlyRefusal,
   rowsAsSql,
   tableQuery,
   tokenize,
@@ -745,6 +746,127 @@ describe('telling a locking read', () => {
     expect(locksRows('SELECT * FROM t WHERE id IN (SELECT id FROM u FOR SHARE)')).toBe(true)
     expect(locksRows('SELECT * FROM t LOCK IN SHARE MODE')).toBe(true)
     expect(locksRows("SELECT 'for update' AS `lock` FROM t")).toBe(false)
+  })
+})
+
+describe('what a read-only session refuses before sending it', () => {
+  const refused = (sql: string) => readOnlyRefusal(sql) !== null
+
+  it('lets through what reads, and what the server refuses by itself when it writes', () => {
+    for (const sql of [
+      'SELECT * FROM orders',
+      'WITH recent AS (SELECT 1) SELECT * FROM recent',
+      'SHOW TABLES',
+      'EXPLAIN SELECT 1',
+      'USE shop',
+      'CALL customer_orders(1, NULL)',
+      "UPDATE customers SET name = 'x'",
+      'DROP TABLE orders',
+      'CREATE TEMPORARY TABLE t (id INT)',
+      'START TRANSACTION',
+      'START TRANSACTION READ ONLY',
+      'START TRANSACTION WITH CONSISTENT SNAPSHOT',
+      'BEGIN',
+      'COMMIT',
+      'ROLLBACK',
+      'LOCK TABLES orders READ',
+    ]) {
+      expect(refused(sql), sql).toBe(false)
+    }
+  })
+
+  it('lets through settings that last only for this session', () => {
+    for (const sql of [
+      'SET @x = 1',
+      "SET @mode = 'READ WRITE'",
+      'SET autocommit = 0',
+      'SET SESSION sql_mode = DEFAULT',
+      'SET @@SESSION.explain_json_format_version = 2',
+      'SET SQL_SELECT_LIMIT = 1001',
+      'SET NAMES utf8mb4',
+      'SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED',
+      'SET TRANSACTION READ ONLY',
+      'SET @read_only = @@transaction_read_only',
+      'SET @x = IF(1, 2, 3), @y = 4',
+    ]) {
+      expect(refused(sql), sql).toBe(false)
+    }
+  })
+
+  it('refuses what would turn read-only off, for the session or for one transaction', () => {
+    for (const sql of [
+      'START TRANSACTION READ WRITE',
+      'start transaction with consistent snapshot, read write',
+      'START /* not */ TRANSACTION READ /* yet */ WRITE',
+      'SET TRANSACTION READ WRITE',
+      'SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE',
+      'SET LOCAL TRANSACTION READ WRITE',
+      'SET transaction_read_only = 0',
+      'SET SESSION transaction_read_only = OFF',
+      'SET @@transaction_read_only := 0',
+      'SET @@session.transaction_read_only = DEFAULT',
+      'SET @x = 1, @@local.tx_read_only = 0',
+      'SET SESSION `transaction_read_only` = 0',
+      'SET STATEMENT transaction_read_only = 0 FOR UPDATE t SET a = 1',
+      '/*!80000 SET transaction_read_only = 0 */',
+    ]) {
+      expect(readOnlyRefusal(sql), sql).toMatch(/could turn that off/)
+    }
+  })
+
+  it('refuses a prepared statement, whose text is read only when it runs', () => {
+    expect(readOnlyRefusal("PREPARE s FROM 'SET SESSION TRANSACTION READ WRITE'")).toMatch(/prepared statement/)
+    expect(refused('EXECUTE s')).toBe(false)
+  })
+
+  it("refuses a change to the server's settings", () => {
+    for (const sql of [
+      'SET GLOBAL max_connections = 200',
+      'SET PERSIST max_connections = 200',
+      'SET PERSIST_ONLY max_connections = 200',
+      'SET @@GLOBAL.max_connections = 200',
+      'SET @@persist.max_connections = 200',
+      'SET @x = 1, GLOBAL max_connections = 200',
+      'SET @x = (1), @@global.max_connections = 200',
+      'SET GLOBAL TRANSACTION ISOLATION LEVEL SERIALIZABLE',
+    ]) {
+      expect(readOnlyRefusal(sql), sql).toMatch(/server's settings/)
+    }
+    // Read, not set.
+    expect(refused('SET @x = @@GLOBAL.max_connections')).toBe(false)
+    expect(refused('SELECT @@GLOBAL.max_connections')).toBe(false)
+  })
+
+  it('refuses administering the server, which a read-only transaction does not stop', () => {
+    for (const [sql, what] of [
+      ['KILL 12', 'KILL'],
+      ['KILL QUERY 12', 'KILL'],
+      ['FLUSH TABLES WITH READ LOCK', 'FLUSH'],
+      ["PURGE BINARY LOGS BEFORE '2026-01-01'", 'PURGE'],
+      ['RESET PERSIST max_connections', 'RESET'],
+      ['RESET REPLICA ALL', 'RESET'],
+      ["CHANGE REPLICATION SOURCE TO SOURCE_HOST = 'elsewhere'", 'CHANGE'],
+      ['STOP REPLICA', 'STOP REPLICA'],
+      ['start slave', 'START SLAVE'],
+      ['START GROUP_REPLICATION', 'START GROUP_REPLICATION'],
+      ['LOCK INSTANCE FOR BACKUP', 'LOCK INSTANCE'],
+      ['SHUTDOWN', 'SHUTDOWN'],
+      ['RESTART', 'RESTART'],
+      ["CLONE INSTANCE FROM 'u'@'h':3306 IDENTIFIED BY 'p'", 'CLONE'],
+    ]) {
+      expect(readOnlyRefusal(sql), sql).toBe(`This connection is read-only, and ${what} acts on the server itself.`)
+    }
+  })
+
+  it('refuses writing a file on the server', () => {
+    expect(readOnlyRefusal("SELECT * FROM orders INTO OUTFILE '/tmp/orders.csv'")).toMatch(/writes a file/)
+    expect(refused("SELECT 'INTO OUTFILE' FROM orders")).toBe(false)
+  })
+
+  it('reads a string the way either reading of a backslash would', () => {
+    // Read with backslashes as escapes, all of it after the first quote is one string. Read without, the
+    // string ends at the backslash and the comment takes the last quote, so a global setting is changed.
+    expect(refused("SET @a = 'x\\', GLOBAL max_connections = 1 -- '")).toBe(true)
   })
 })
 

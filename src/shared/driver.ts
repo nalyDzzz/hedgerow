@@ -89,6 +89,13 @@ export interface ConnectionParams {
    * server whose certificate does not come from a public one. Absent to trust the public ones.
    */
   ca?: string
+  /**
+   * True to open the session so that it cannot change the database. The server
+   * is asked to refuse whatever writes, as far as it can, and the driver refuses
+   * what would get around that, such as a statement that turns it off. A session
+   * that cannot be made read-only is not opened at all.
+   */
+  readOnly?: boolean
 }
 
 /** A binary value is summarised instead of shipped whole. */
