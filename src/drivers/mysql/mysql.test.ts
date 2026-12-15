@@ -2486,6 +2486,12 @@ describe.skipIf(!port)('mysql driver', () => {
       ])
       expect(await importer.importWarnings(target)).toEqual([])
       expect(await importer.importWarnings({ database: DB, table: 'not_there' })).toEqual([])
+      // A table still to be made gets the engine the server makes tables with.
+      await importer.execute('SET SESSION default_storage_engine = MyISAM', options)
+      expect(await importer.importWarnings({ database: DB, table: 'not_there' })).toEqual([
+        '`not_there` will be a MyISAM table, and MyISAM cannot take rows back. If the import fails or is stopped part of the way, the rows added until then stay in the table.',
+      ])
+      await importer.execute('SET SESSION default_storage_engine = InnoDB', options)
     })
 
     it('does not add rows twice to a table that cannot take them back', async () => {

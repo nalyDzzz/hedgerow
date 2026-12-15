@@ -1462,11 +1462,13 @@ class MysqlSession implements DriverSession {
       'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
       [table.database, table.table],
     )
-    const engine = rows[0]?.[0]
+    // A table that is not there yet will be made with the server's default engine.
+    const there = rows.length > 0
+    const engine = there ? rows[0][0] : (await this.internalQuery('SELECT @@default_storage_engine'))[0]?.[0]
     if (typeof engine !== 'string' || !NO_ROLLBACK.has(engine.toLowerCase())) return []
     return [
-      `\`${table.table}\` is a ${engine} table, and ${engine} cannot take rows back. If the import fails or is ` +
-        'stopped part of the way, the rows added until then stay in the table.',
+      `\`${table.table}\` ${there ? 'is' : 'will be'} a ${engine} table, and ${engine} cannot take rows back. If ` +
+        'the import fails or is stopped part of the way, the rows added until then stay in the table.',
     ]
   }
 
