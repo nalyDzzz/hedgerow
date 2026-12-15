@@ -497,7 +497,7 @@ interface ResultsGridProps {
    * into view. It takes the keyboard only when `claimFocus` says so.
    */
   revealRequest?: number
-  /** Asks to show the selected row as a list of fields, or to stop. */
+  /** Asks to show the selected row as a list of fields, and to give that list the keyboard. */
   onRecordView?(): void
 }
 
@@ -1013,7 +1013,7 @@ export function ResultsGrid({
       onManageColumns()
       return
     }
-    // Ctrl+Shift+Enter, as in DataGrip, shows the row as a list of fields.
+    // Ctrl+Shift+Enter, as in DataGrip, shows the row as a list of fields. There it closes the list again.
     if (event.key === 'Enter' && mod && event.shiftKey && !event.altKey && onRecordView) {
       event.preventDefault()
       onRecordView()

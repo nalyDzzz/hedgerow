@@ -231,6 +231,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const [recordView, setRecordView] = useState(false)
   /** Set when the record view was asked for, for it to take the keyboard. */
   const recordWanted = useRef(false)
+  /** Counts the times the record view was asked for, so that one already open takes the keyboard too. */
+  const [recordRequest, setRecordRequest] = useState(0)
   /**
    * What the last Copy as or Export did, in the result it was done in: what it copied, or why it could not.
    * An export names the file it wrote after the text.
@@ -359,9 +361,11 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
 
   /** Shows the selected row as a list of fields beside the grid, and gives it the keyboard. */
   const openRecordView = () => {
-    recordWanted.current = true
+    // With no cell selected there is no row to show, and so nothing to take the keyboard.
+    recordWanted.current = selected !== null
     setRecordView(true)
     setInspectorOpen(true)
+    setRecordRequest((count) => count + 1)
   }
   const recordOpen = inspectorOpen && recordView
   const valueOpen = inspectorOpen && !recordView
@@ -933,7 +937,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               onArrange={arrangeColumns}
               onManageColumns={() => setColumnsOpen(true)}
               revealRequest={revealRequest}
-              onRecordView={() => (recordOpen ? setInspectorOpen(false) : openRecordView())}
+              onRecordView={openRecordView}
             />
           )}
         </div>
@@ -959,6 +963,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                       recordWanted.current = false
                       return wanted
                     }}
+                    focusRequest={recordRequest}
                     onSelect={(cell) => {
                       // An edit the grid handed over has been started, and must not start again.
                       setPanelEdit(null)

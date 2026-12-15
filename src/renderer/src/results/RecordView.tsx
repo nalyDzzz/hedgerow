@@ -24,6 +24,8 @@ interface RecordViewProps {
   editRequest: number | null
   /** Asked after each render. True, once, when the keyboard is wanted here. */
   claimFocus(): boolean
+  /** Changes when the keyboard is asked to come here while the view is open, so that it renders and asks. */
+  focusRequest: number
   /** Selects a cell in the grid, which shows its row here and opens its field. */
   onSelect(cell: CellRef): void
   onStage(cell: CellRef, value: string | null): void
@@ -60,6 +62,7 @@ export function RecordView({
   editable,
   editRequest,
   claimFocus,
+  focusRequest,
   onSelect,
   onStage,
   onRevert,
@@ -95,7 +98,7 @@ export function RecordView({
 
   useEffect(() => {
     if (claimFocus()) list.current?.focus({ preventScroll: true })
-  })
+  }, [claimFocus, focusRequest])
 
   // The open field stays in view as the keyboard moves through the fields.
   useLayoutEffect(() => {
@@ -255,7 +258,13 @@ export function RecordView({
         >
           <ChevronDown />
         </Button>
-        <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close the record view" onClick={() => onLeave(true)}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={`Close (${shortcut(MOD, 'Shift', 'Enter')}); Escape goes back to the grid and leaves it open`}
+          aria-label="Close the record view"
+          onClick={() => onLeave(true)}
+        >
           <X />
         </Button>
       </header>
@@ -309,13 +318,7 @@ export function RecordView({
               {open ? (
                 <div className="record-open" role="gridcell">
                   <div className="flex items-center gap-1">
-                    <span className="truncate font-mono text-[10px] tracking-wide text-faint">{column.dbType}</span>
-                    {changed && (
-                      <span className="shrink-0 text-[11px] font-medium text-foreground">
-                        {isNew ? 'given here' : 'changed'}, not saved yet
-                      </span>
-                    )}
-                    <div className="flex-1" />
+                    <span className="min-w-0 flex-1 truncate font-mono text-[10px] tracking-wide text-faint">{column.dbType}</span>
                     {canChange(col) && !editingHere && (
                       <Button variant="ghost" size="icon-sm" title="Edit (Enter)" aria-label={`Edit ${column.name}`} onClick={() => startEdit(col)}>
                         <Pencil />
@@ -358,6 +361,11 @@ export function RecordView({
                     />
                   ) : (
                     <FullValue value={value} unset={unset?.[col] ?? null} />
+                  )}
+                  {changed && !editingHere && (
+                    <p className="mt-1 text-[11px] font-medium text-foreground">
+                      {isNew ? 'Given here' : 'Changed'}, not saved yet
+                    </p>
                   )}
                 </div>
               ) : (
