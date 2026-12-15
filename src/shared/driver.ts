@@ -392,6 +392,17 @@ export interface EditRequest {
   changes: RowChange[]
 }
 
+/**
+ * Rows of a result to be written out as SQL for a person to copy. Each row
+ * holds the values of `columns`, in that order, as the grid shows them.
+ */
+export interface RowsAsSql {
+  /** INSERT statements that would add the rows to the table, or a WHERE clause that finds rows holding the same values. */
+  kind: 'insert' | 'where'
+  columns: ResultColumn[]
+  rows: CellValue[][]
+}
+
 /** The outcome of saving changes. A save that is not `ok` changed nothing, unless it says otherwise in `notUndone`. */
 export type SaveResult =
   | {
@@ -685,6 +696,15 @@ export interface DriverSession {
    * it back the result says so. Never rejects for SQL errors.
    */
   applyEdits(statements: string[]): Promise<SaveResult>
+  /**
+   * Writes rows out as SQL for a person to copy: INSERT statements that would
+   * add them to the table their columns are stored in, or a WHERE clause that
+   * finds rows holding the same values. Every name and value is quoted for this
+   * session. Runs nothing. Rejects, saying why, when the rows cannot be written
+   * that way, such as a column the query worked out or a binary value that was
+   * not loaded whole.
+   */
+  rowsAsSql(request: RowsAsSql): Promise<string>
   /**
    * A table's columns, indexes and foreign keys as it declares them, complete
    * enough to write any of them again. Rejects when the definition holds

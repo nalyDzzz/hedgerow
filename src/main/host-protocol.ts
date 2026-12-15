@@ -14,6 +14,7 @@ import type {
   ExplainResult,
   ParameterValue,
   RowCount,
+  RowsAsSql,
   SaveResult,
   SchemaChange,
   SchemaPlan,
@@ -49,6 +50,7 @@ export interface HostMethods {
   changeView(sessionId: string, view: TableView, change: ViewChange): TableView
   planEdits(sessionId: string, request: EditRequest): string[]
   applyEdits(sessionId: string, statements: string[]): SaveResult
+  rowsAsSql(sessionId: string, request: RowsAsSql): string
   describeTable(sessionId: string, table: TableRef): TableDesign
   planSchemaChange(sessionId: string, change: SchemaChange): SchemaPlan
   programSource(sessionId: string, program: ProgramRef): ProgramScript
