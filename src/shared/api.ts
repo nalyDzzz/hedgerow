@@ -13,6 +13,7 @@ import type {
   ExplainResult,
   ParameterValue,
   RowCount,
+  RowsAsSql,
   SaveResult,
   SchemaChange,
   SchemaPlan,
@@ -187,6 +188,8 @@ export interface AppApi {
     planEdits(sessionId: string, request: EditRequest): Promise<string[]>
     /** Runs planned statements in one transaction that commits only if each changes exactly one row. */
     applyEdits(sessionId: string, statements: string[]): Promise<SaveResult>
+    /** Rows written out as SQL for a person to copy, by the driver. Nothing is run. */
+    rowsAsSql(sessionId: string, request: RowsAsSql): Promise<string>
     /** A table's columns, indexes and foreign keys as it declares them. */
     describeTable(sessionId: string, table: TableRef): Promise<TableDesign>
     /** The statements that would make a change to a table, with what they lose. Nothing is run. */
@@ -285,6 +288,7 @@ export const API_CHANNELS = [
   'sessions:changeView',
   'sessions:planEdits',
   'sessions:applyEdits',
+  'sessions:rowsAsSql',
   'sessions:describeTable',
   'sessions:planSchemaChange',
   'sessions:programSource',

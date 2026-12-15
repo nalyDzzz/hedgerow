@@ -1472,6 +1472,85 @@ describe.skipIf(!port)('mysql driver', () => {
     })
   })
 
+  describe('rows written out as SQL', () => {
+    async function run(sql: string) {
+      const result = await session.execute(sql, options)
+      expect(result, sql).not.toMatchObject({ kind: 'error' })
+      return result
+    }
+
+    async function select(sql: string): Promise<RowsResult> {
+      return rows(await session.execute(sql, options))
+    }
+
+    beforeAll(async () => {
+      await session.setDatabase(DB)
+      await run(
+        `CREATE TABLE copied (
+           id INT PRIMARY KEY,
+           label VARCHAR(40),
+           amount DECIMAL(20, 4),
+           big BIGINT,
+           doc JSON,
+           at DATETIME(3),
+           raw VARBINARY(8),
+           ratio DOUBLE
+         )`,
+      )
+      await run(
+        `INSERT INTO copied VALUES
+           (1, 'it''s a \\\\ back\\nslash', 12345678901234.5678, 9007199254740993, '{"n": 1.50, "s": "x"}', '2026-01-02 03:04:05.678', x'DEADBEEF', 0.1),
+           (2, '', 0.0001, -1, '[]', NULL, x'', NULL),
+           (3, NULL, NULL, NULL, NULL, NULL, NULL, 2.5)`,
+      )
+    })
+
+    /** Every row of `copied`, in order. */
+    async function everything() {
+      return select('SELECT * FROM copied ORDER BY id')
+    }
+
+    it('writes INSERT statements that put the same rows back', async () => {
+      const before = await everything()
+      const statements = await Promise.all(
+        before.rows.map((row) => session.rowsAsSql({ kind: 'insert', columns: before.columns, rows: [row] })),
+      )
+      await run('DELETE FROM copied')
+      for (const statement of statements) await run(statement)
+      expect((await everything()).rows).toEqual(before.rows)
+    })
+
+    it('writes them the way a session that takes a backslash literally reads them', async () => {
+      const before = await everything()
+      await run("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')")
+      try {
+        const statements = await Promise.all(
+          before.rows.map((row) => session.rowsAsSql({ kind: 'insert', columns: before.columns, rows: [row] })),
+        )
+        await run('DELETE FROM copied')
+        for (const statement of statements) await run(statement)
+      } finally {
+        await run("SET SESSION sql_mode = REPLACE(@@SESSION.sql_mode, 'NO_BACKSLASH_ESCAPES', '')")
+      }
+      expect((await everything()).rows).toEqual(before.rows)
+    })
+
+    it('writes a WHERE clause that finds the rows it was written from, and no others', async () => {
+      const all = await everything()
+      const exact = all.columns.map((column, index) => ({ column, index })).filter(({ column }) => column.name !== 'ratio')
+      const pick = (row: CellValue[]) => exact.map(({ index }) => row[index])
+      for (const chosen of [[all.rows[0]], [all.rows[1], all.rows[2]], all.rows]) {
+        const where = await session.rowsAsSql({ kind: 'where', columns: exact.map(({ column }) => column), rows: chosen.map(pick) })
+        expect((await select(`SELECT * FROM copied ${where} ORDER BY id`)).rows, where).toEqual(chosen)
+      }
+      // One column, as a list of its values.
+      const [idColumn] = all.columns
+      const where = await session.rowsAsSql({ kind: 'where', columns: [idColumn], rows: [[3], [1]] })
+      expect(where).toBe('WHERE `id` IN (3, 1)')
+      expect((await select(`SELECT id FROM copied ${where} ORDER BY id`)).rows).toEqual([[1], [3]])
+    })
+  })
+
   describe('changing tables', () => {
     const SHAPES = 'hedgerow_driver_shapes'
     /** What MySQL 8.4 answers to SHOW CREATE TABLE for a table with a bit of everything in it. Also a statement that makes one. */

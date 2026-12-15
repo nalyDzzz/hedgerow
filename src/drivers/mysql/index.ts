@@ -24,6 +24,7 @@ import type {
   RoutineInfo,
   ResultEditing,
   RowCount,
+  RowsAsSql,
   RowsResult,
   SaveResult,
   SchemaChange,
@@ -54,6 +55,7 @@ import {
   parameterNames,
   quoteIdentifier,
   quoteTable,
+  rowsAsSql,
   statementBody,
   tableQuery,
   writesFile,
@@ -970,6 +972,10 @@ class MysqlSession implements DriverSession {
 
   async planEdits(request: EditRequest): Promise<string[]> {
     return editStatements(request, await this.sqlMode())
+  }
+
+  async rowsAsSql(request: RowsAsSql): Promise<string> {
+    return rowsAsSql(request, await this.sqlMode())
   }
 
   async applyEdits(statements: string[]): Promise<SaveResult> {

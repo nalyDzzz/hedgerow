@@ -9,6 +9,7 @@ import type {
   EveryRowChange,
   ParameterValue,
   ResultColumn,
+  RowsAsSql,
   TableRef,
   TableView,
   ViewChange,
@@ -143,19 +144,29 @@ function storedName(column: ResultColumn): string {
   return quoteIdentifier(column.source.column)
 }
 
+/** True for a column of approximate numbers, which a row cannot be reliably found by. */
+function isApproximate(column: ResultColumn): boolean {
+  return /^(FLOAT|DOUBLE)/.test(column.dbType)
+}
+
+/** A value written to be compared with what a column holds. */
+function comparable(value: Exclude<CellValue, null>, column: ResultColumn, mode: SqlMode): string {
+  // Compared with plain text, a JSON document matches nothing: the text has to be read as JSON too.
+  return column.kind === 'json' ? `CAST(${literal(value, column, mode)} AS JSON)` : literal(value, column, mode)
+}
+
 /** The test that a column holds a value, or with `exclude` that it does not, as it would stand after WHERE. */
 export function columnTest(column: ResultColumn, value: CellValue, exclude: boolean, mode: SqlMode): string {
   const name = storedName(column)
   if (value === null) return `${name} IS ${exclude ? 'NOT ' : ''}NULL`
-  if (/^(FLOAT|DOUBLE)/.test(column.dbType)) {
+  if (isApproximate(column)) {
     throw new DriverError(
       `\`${column.name}\` holds approximate numbers (${column.dbType}), and rows cannot be reliably found by one. ` +
         'Type a range into the filter instead.',
       'INEXACT',
     )
   }
-  // Compared with plain text, a JSON document matches nothing: the text has to be read as JSON too.
-  const written = column.kind === 'json' ? `CAST(${literal(value, column, mode)} AS JSON)` : literal(value, column, mode)
+  const written = comparable(value, column, mode)
   if (!exclude) return `${name} = ${written}`
   // A row that holds NULL does not hold this value either, but `<>` alone would drop it.
   return column.nullable ? `(${name} <> ${written} OR ${name} IS NULL)` : `${name} <> ${written}`
@@ -310,6 +321,83 @@ export function editStatements({ columns, editing, changes }: EditRequest, mode:
 
     return `UPDATE ${table} SET ${set} WHERE ${where}`
   })
+}
+
+/** Rows written out as SQL for a person to copy, as `RowsAsSql` asks. */
+export function rowsAsSql({ kind, columns, rows }: RowsAsSql, mode: SqlMode): string {
+  if (columns.length === 0 || rows.length === 0) throw new DriverError('There are no values to write.', 'NOTHING_TO_WRITE')
+  return kind === 'insert' ? insertStatements(columns, rows, mode) : whereClause(columns, rows, mode)
+}
+
+/**
+ * One INSERT statement for each row, into the table the columns are stored in,
+ * naming the columns as the table does. The table is named in full, so the
+ * statements mean the same whichever database they are run in.
+ */
+export function insertStatements(columns: ResultColumn[], rows: CellValue[][], mode: SqlMode): string {
+  const table = columns[0].source
+  for (const column of columns) {
+    if (!column.source) {
+      throw new DriverError(
+        `\`${column.name}\` is worked out by the query and not stored in a table, so there is nowhere to insert it.`,
+        'NOT_STORED',
+      )
+    }
+    if (column.source.database !== table!.database || column.source.table !== table!.table) {
+      throw new DriverError(
+        'These columns are stored in more than one table, and an INSERT statement adds to one.',
+        'MANY_TABLES',
+      )
+    }
+  }
+  const names = columns.map((column) => quoteIdentifier(column.source!.column))
+  const twice = names.find((name, at) => names.indexOf(name) !== at)
+  if (twice) throw new DriverError(`${twice} is there twice, and a row can give a column only one value.`, 'TWICE')
+
+  const into = `INSERT INTO ${quoteTable(table!)} (${names.join(', ')}) VALUES`
+  return rows.map((row) => `${into} (${row.map((value, at) => literal(value, columns[at], mode)).join(', ')});`).join('\n')
+}
+
+/**
+ * A WHERE clause that finds the rows holding these values: every value of a
+ * row must match, and any of the rows may. The values of one column are put in
+ * a list. When the columns come from more than one table of a join, each is
+ * named by the table the query read it as, so the clause fits that query.
+ */
+export function whereClause(columns: ResultColumn[], rows: CellValue[][], mode: SqlMode): string {
+  const qualify = new Set(columns.map((column) => column.table)).size > 1
+  const names = columns.map((column) => {
+    if (isApproximate(column)) {
+      throw new DriverError(
+        `\`${column.name}\` holds approximate numbers (${column.dbType}), and rows cannot be reliably found by one. ` +
+          'Leave it out of the selection.',
+        'INEXACT',
+      )
+    }
+    const stored = storedName(column)
+    return qualify && column.table ? `${quoteIdentifier(column.table)}.${stored}` : stored
+  })
+  const unique = (items: string[]) => [...new Set(items)]
+
+  // A JSON document is compared one at a time: it has to be read as JSON first.
+  if (columns.length === 1 && columns[0].kind !== 'json') {
+    const [name] = names
+    const values = unique(rows.flatMap(([value]) => (value === null ? [] : [literal(value, columns[0], mode)])))
+    const terms =
+      values.length === 0 ? [] : values.length === 1 ? [`${name} = ${values[0]}`] : [`${name} IN (${values.join(', ')})`]
+    if (rows.some(([value]) => value === null)) terms.push(`${name} IS NULL`)
+    return `WHERE ${terms.join(' OR ')}`
+  }
+
+  const conditions = unique(
+    rows.map((row) =>
+      row
+        .map((value, at) => (value === null ? `${names[at]} IS NULL` : `${names[at]} = ${comparable(value, columns[at], mode)}`))
+        .join(' AND '),
+    ),
+  )
+  if (conditions.length === 1) return `WHERE ${conditions[0]}`
+  return `WHERE ${conditions.map((condition) => (columns.length > 1 ? `(${condition})` : condition)).join('\n   OR ')}`
 }
 
 /** One piece of a statement, as far as finding a name in it needs. */

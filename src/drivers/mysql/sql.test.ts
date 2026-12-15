@@ -1,6 +1,6 @@
 /** How statements are written. These need no server; `mysql.test.ts` runs the same statements against one. */
 import { describe, expect, it } from 'vitest'
-import type { EditRequest, ResultColumn } from '@shared/driver'
+import type { CellValue, EditRequest, ResultColumn } from '@shared/driver'
 import {
   andCondition,
   changedView,
@@ -21,6 +21,7 @@ import {
   parameterPlaces,
   quoteIdentifier,
   quoteString,
+  rowsAsSql,
   tableQuery,
   tokenize,
   writesFile,
@@ -342,6 +343,121 @@ describe('a condition written from a cell', () => {
     expect(() => columnTest(price, 'cheap', false, usual)).toThrow(/is not a number/)
     expect(() =>
       columnTest(column('token', 'binary', 'BINARY'), { type: 'binary', bytes: 64, preview: 'ab' }, false, usual),
+    ).toThrow(/longer than was loaded/)
+  })
+})
+
+describe('rows written out as INSERT statements', () => {
+  const insert = (columns: ResultColumn[], rows: CellValue[][], mode = usual) =>
+    rowsAsSql({ kind: 'insert', columns, rows }, mode)
+
+  it('writes one statement for each row, into the table the columns are stored in', () => {
+    expect(
+      insert(
+        [id, title, price],
+        [
+          [1, "it's", '9.50'],
+          ['9007199254740993', null, '12345678901234.5678'],
+        ],
+      ),
+    ).toBe(
+      "INSERT INTO `shop`.`items` (`id`, `title`, `price`) VALUES (1, 'it''s', 9.50);\n" +
+        'INSERT INTO `shop`.`items` (`id`, `title`, `price`) VALUES (9007199254740993, NULL, 12345678901234.5678);',
+    )
+  })
+
+  it('names the columns as the table does, whatever the query called them', () => {
+    expect(insert([column('label', 'text', 'VARCHAR', 'title')], [['x']])).toBe(
+      "INSERT INTO `shop`.`items` (`title`) VALUES ('x');",
+    )
+  })
+
+  it('quotes text the way the session reads it, and keeps line breaks', () => {
+    expect(insert([title], [['C:\\temp\nnext']], literalBackslash)).toBe(
+      "INSERT INTO `shop`.`items` (`title`) VALUES ('C:\\temp\nnext');",
+    )
+    expect(insert([title], [['C:\\temp']])).toBe("INSERT INTO `shop`.`items` (`title`) VALUES ('C:\\\\temp');")
+  })
+
+  it('writes a binary value as hex, but not one that was only loaded in part', () => {
+    const token = column('token', 'binary', 'VARBINARY')
+    expect(insert([token], [[{ type: 'binary', bytes: 2, preview: 'beef' }]])).toBe(
+      "INSERT INTO `shop`.`items` (`token`) VALUES (X'BEEF');",
+    )
+    expect(() => insert([token], [[{ type: 'binary', bytes: 64, preview: 'beef' }]])).toThrow(/longer than was loaded/)
+  })
+
+  it('refuses columns that are not all stored in one table', () => {
+    const elsewhere: ResultColumn = { ...title, source: { database: 'shop', table: 'other', column: 'title' } }
+    const inAnotherDatabase: ResultColumn = { ...title, source: { database: 'archive', table: 'items', column: 'title' } }
+    expect(() => insert([id, elsewhere], [[1, 'x']])).toThrow(/more than one table/)
+    expect(() => insert([id, inAnotherDatabase], [[1, 'x']])).toThrow(/more than one table/)
+    expect(() => insert([id, { ...title, source: undefined }], [[1, 'x']])).toThrow(/worked out by the query/)
+  })
+
+  it('refuses a column given twice', () => {
+    expect(() => insert([id, column('again', 'number', 'BIGINT', 'id')], [[1, 1]])).toThrow(/`id` is there twice/)
+  })
+
+  it('refuses text where the column holds numbers', () => {
+    expect(() => insert([price], [['cheap']])).toThrow(/is not a number/)
+  })
+
+  it('refuses to write nothing', () => {
+    expect(() => insert([id], [])).toThrow(/no values/)
+  })
+})
+
+describe('rows written out as a WHERE clause', () => {
+  const where = (columns: ResultColumn[], rows: CellValue[][], mode = usual) =>
+    rowsAsSql({ kind: 'where', columns, rows }, mode)
+
+  it('lists the values of one column', () => {
+    expect(where([id], [[3], [1], [3], ['9007199254740993']])).toBe('WHERE `id` IN (3, 1, 9007199254740993)')
+    expect(where([title], [["it's"]])).toBe("WHERE `title` = 'it''s'")
+  })
+
+  it('looks for NULL with IS', () => {
+    expect(where([title], [['a'], [null], ['b']])).toBe("WHERE `title` IN ('a', 'b') OR `title` IS NULL")
+    expect(where([title], [[null], [null]])).toBe('WHERE `title` IS NULL')
+  })
+
+  it('wants every value of a row, and any of the rows', () => {
+    expect(
+      where(
+        [id, title],
+        [
+          [1, 'a'],
+          [2, null],
+          [1, 'a'],
+        ],
+      ),
+    ).toBe("WHERE (`id` = 1 AND `title` = 'a')\n   OR (`id` = 2 AND `title` IS NULL)")
+    expect(where([id, title], [[1, 'a']])).toBe("WHERE `id` = 1 AND `title` = 'a'")
+  })
+
+  it('reads a JSON value as JSON', () => {
+    const tags = column('tags', 'json', 'JSON')
+    expect(where([tags], [['["a"]'], ['[]']])).toBe(
+      'WHERE `tags` = CAST(\'["a"]\' AS JSON)\n   OR `tags` = CAST(\'[]\' AS JSON)',
+    )
+  })
+
+  it('names each column by its table when they come from more than one', () => {
+    const orderId: ResultColumn = { ...id, table: 'o' }
+    const customerName: ResultColumn = { ...title, table: 'c', source: { database: 'shop', table: 'customers', column: 'name' } }
+    expect(where([orderId, customerName], [[1, 'Ann']])).toBe("WHERE `o`.`id` = 1 AND `c`.`name` = 'Ann'")
+    // Two columns of one table need no table name.
+    expect(where([{ ...id, table: 'o' }, { ...title, table: 'o' }], [[1, 'Ann']])).toBe(
+      "WHERE `id` = 1 AND `title` = 'Ann'",
+    )
+  })
+
+  it('refuses what a row cannot be found by', () => {
+    expect(() => where([column('weight', 'number', 'DOUBLE')], [[1.1]])).toThrow(/approximate numbers/)
+    expect(() => where([{ ...title, source: undefined }], [['x']])).toThrow(/not stored in the table/)
+    expect(() =>
+      where([column('token', 'binary', 'BINARY')], [[{ type: 'binary', bytes: 64, preview: 'ab' }]]),
     ).toThrow(/longer than was loaded/)
   })
 })
