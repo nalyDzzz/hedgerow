@@ -1,0 +1,28 @@
+{
+  "query": "/* select#1 */ select `shop`.`orders`.`status` AS `status`,count(0) AS `COUNT(*)`,sum(`shop`.`orders`.`total`) AS `SUM(total)` from `shop`.`orders` group by `shop`.`orders`.`status`",
+  "inputs": [
+    {
+      "inputs": [
+        {
+          "operation": "Table scan on orders",
+          "table_name": "orders",
+          "access_type": "table",
+          "schema_name": "shop",
+          "used_columns": [
+            "id",
+            "status",
+            "total"
+          ],
+          "estimated_rows": 2450.0,
+          "estimated_total_cost": 252.0
+        }
+      ],
+      "operation": "Aggregate using temporary table",
+      "access_type": "temp_table_aggregate"
+    }
+  ],
+  "operation": "Table scan on <temporary>",
+  "query_type": "select",
+  "table_name": "<temporary>",
+  "access_type": "table"
+}

@@ -1,0 +1,7 @@
+-> Nested loop inner join  (cost=1197 rows=400) (actual time=1.28..1.28 rows=0 loops=1)
+    -> Table scan on big  (cost=537..544 rows=400) (actual time=1.28..1.28 rows=0 loops=1)
+        -> Materialize CTE big  (cost=537..537 rows=400) (actual time=1.28..1.28 rows=0 loops=1)
+            -> Filter: (sum(orders.total) > 5000)  (cost=497 rows=400) (actual time=1.27..1.27 rows=0 loops=1)
+                -> Group aggregate: sum(orders.total)  (cost=497 rows=400) (actual time=0.147..1.25 rows=400 loops=1)
+                    -> Index scan on orders using orders_customer  (cost=252 rows=2450) (actual time=0.143..1.09 rows=2500 loops=1)
+    -> Single-row index lookup on c using PRIMARY (id=big.customer_id)  (cost=0.25 rows=1) (never executed)

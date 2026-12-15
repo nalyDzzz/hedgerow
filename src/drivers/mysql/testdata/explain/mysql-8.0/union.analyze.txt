@@ -1,0 +1,6 @@
+-> Table scan on <union temporary>  (cost=347..356 rows=530) (actual time=0.509..0.517 rows=134 loops=1)
+    -> Union materialize with deduplication  (cost=347..347 rows=530) (actual time=0.509..0.509 rows=134 loops=1)
+        -> Filter: (customers.country = 'JP')  (cost=41.5 rows=40) (actual time=0.0315..0.0916 rows=67 loops=1)
+            -> Table scan on customers  (cost=41.5 rows=400) (actual time=0.029..0.0745 rows=400 loops=1)
+        -> Filter: (orders.`status` = 'refunded')  (cost=252 rows=490) (actual time=0.0212..0.364 rows=500 loops=1)
+            -> Table scan on orders  (cost=252 rows=2450) (actual time=0.0203..0.253 rows=2500 loops=1)

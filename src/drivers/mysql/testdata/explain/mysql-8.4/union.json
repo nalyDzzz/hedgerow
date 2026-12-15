@@ -1,0 +1,68 @@
+{
+  "query": "/* select#1 */ select `shop`.`customers`.`id` AS `id` from `shop`.`customers` where (`shop`.`customers`.`country` = 'JP') union /* select#2 */ select `shop`.`orders`.`customer_id` AS `customer_id` from `shop`.`orders` where (`shop`.`orders`.`status` = 'refunded')",
+  "inputs": [
+    {
+      "union": true,
+      "inputs": [
+        {
+          "inputs": [
+            {
+              "operation": "Table scan on customers",
+              "table_name": "customers",
+              "access_type": "table",
+              "schema_name": "shop",
+              "used_columns": [
+                "id",
+                "country"
+              ],
+              "estimated_rows": 400.0,
+              "estimated_total_cost": 41.5
+            }
+          ],
+          "condition": "(customers.country = 'JP')",
+          "operation": "Filter: (customers.country = 'JP')",
+          "access_type": "filter",
+          "estimated_rows": 40.00000059604645,
+          "estimated_total_cost": 41.5
+        },
+        {
+          "inputs": [
+            {
+              "operation": "Table scan on orders",
+              "table_name": "orders",
+              "access_type": "table",
+              "schema_name": "shop",
+              "used_columns": [
+                "customer_id",
+                "status"
+              ],
+              "estimated_rows": 2450.0,
+              "estimated_total_cost": 252.0
+            }
+          ],
+          "condition": "(orders.`status` = 'refunded')",
+          "operation": "Filter: (orders.`status` = 'refunded')",
+          "access_type": "filter",
+          "estimated_rows": 490.000007301569,
+          "estimated_total_cost": 252.0
+        }
+      ],
+      "operation": "Union materialize with deduplication",
+      "access_type": "materialize",
+      "deduplication": true,
+      "estimated_rows": 530.0000078976154,
+      "estimated_total_cost": 346.50000078976154,
+      "estimated_first_row_cost": 346.50000078976154
+    }
+  ],
+  "operation": "Table scan on <union temporary>",
+  "query_type": "select",
+  "table_name": "<union temporary>",
+  "access_type": "table",
+  "used_columns": [
+    "id"
+  ],
+  "estimated_rows": 530.0000078976154,
+  "estimated_total_cost": 355.62500078976154,
+  "estimated_first_row_cost": 346.51721777063705
+}

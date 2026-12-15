@@ -1,0 +1,77 @@
+{
+  "query": "/* select#1 */ select `shop`.`customers`.`id` AS `id`,`shop`.`customers`.`email` AS `email`,`shop`.`customers`.`full_name` AS `full_name`,`shop`.`customers`.`country` AS `country`,`shop`.`customers`.`is_active` AS `is_active`,`shop`.`customers`.`preferences` AS `preferences`,`shop`.`customers`.`created_at` AS `created_at` from `shop`.`customers` semi join (`shop`.`orders`) where ((`<subquery2>`.`customer_id` = `shop`.`customers`.`id`) and (`shop`.`orders`.`total` > 800.00))",
+  "inputs": [
+    {
+      "operation": "Table scan on customers",
+      "table_name": "customers",
+      "access_type": "table",
+      "schema_name": "shop",
+      "used_columns": [
+        "id",
+        "email",
+        "full_name",
+        "country",
+        "is_active",
+        "preferences",
+        "created_at"
+      ],
+      "estimated_rows": 400.0,
+      "estimated_total_cost": 41.5
+    },
+    {
+      "inputs": [
+        {
+          "inputs": [
+            {
+              "inputs": [
+                {
+                  "operation": "Table scan on orders",
+                  "table_name": "orders",
+                  "access_type": "table",
+                  "schema_name": "shop",
+                  "used_columns": [
+                    "customer_id",
+                    "total"
+                  ],
+                  "estimated_rows": 2450.0,
+                  "estimated_total_cost": 251.99998518599187
+                }
+              ],
+              "condition": "(orders.total > 800.00)",
+              "operation": "Filter: (orders.total > 800.00)",
+              "access_type": "filter",
+              "estimated_rows": 816.5849134325981,
+              "estimated_total_cost": 251.99998518599187
+            }
+          ],
+          "operation": "Materialize with deduplication",
+          "access_type": "materialize",
+          "deduplication": true,
+          "estimated_rows": 816.5849134325981,
+          "estimated_total_cost": 333.6584765292517,
+          "estimated_first_row_cost": 333.6584765292517
+        }
+      ],
+      "covering": false,
+      "operation": "Single-row index lookup on <subquery2> using <auto_distinct_key> (customer_id=customers.id)",
+      "index_name": "<auto_distinct_key>",
+      "table_name": "<subquery2>",
+      "access_type": "index",
+      "used_columns": [
+        "customer_id"
+      ],
+      "estimated_rows": 1.0,
+      "lookup_condition": "customer_id=customers.id",
+      "index_access_type": "index_lookup",
+      "estimated_total_cost": 333.7075834845051,
+      "estimated_first_row_cost": 333.7075834845051
+    }
+  ],
+  "join_type": "inner join",
+  "operation": "Nested loop inner join",
+  "query_type": "select",
+  "access_type": "join",
+  "estimated_rows": 326633.96537303925,
+  "join_algorithm": "nested_loop",
+  "estimated_total_cost": 32744.896537303925
+}

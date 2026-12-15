@@ -1,0 +1,15 @@
+{
+  "query": "update `shop`.`orders` `o` join `shop`.`customers` `c` set `o`.`notes` = 'y' where false",
+  "inputs": [
+    {
+      "operation": "Zero rows (Impossible WHERE)",
+      "access_type": "zero_rows",
+      "estimated_rows": 0.0,
+      "zero_rows_cause": "Impossible WHERE",
+      "estimated_total_cost": 0.0,
+      "estimated_first_row_cost": 0.0
+    }
+  ],
+  "operation": "Update o (buffered)",
+  "query_type": "update"
+}

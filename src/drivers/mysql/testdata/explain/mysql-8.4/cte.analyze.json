@@ -1,0 +1,118 @@
+{
+  "query": "with `big` as (/* select#2 */ select `shop`.`orders`.`customer_id` AS `customer_id`,sum(`shop`.`orders`.`total`) AS `s` from `shop`.`orders` group by `shop`.`orders`.`customer_id` having (sum(`shop`.`orders`.`total`) > 5000)) /* select#1 */ select `c`.`email` AS `email`,`big`.`s` AS `s` from `big` join `shop`.`customers` `c` where (`c`.`id` = `big`.`customer_id`)",
+  "inputs": [
+    {
+      "inputs": [
+        {
+          "cte": true,
+          "inputs": [
+            {
+              "inputs": [
+                {
+                  "inputs": [
+                    {
+                      "covering": false,
+                      "operation": "Index scan on orders using orders_customer",
+                      "index_name": "orders_customer",
+                      "table_name": "orders",
+                      "access_type": "index",
+                      "actual_rows": 2500.0,
+                      "schema_name": "shop",
+                      "actual_loops": 1,
+                      "used_columns": [
+                        "id",
+                        "customer_id",
+                        "total"
+                      ],
+                      "estimated_rows": 2450.0,
+                      "index_access_type": "index_scan",
+                      "actual_last_row_ms": 2.042541,
+                      "actual_first_row_ms": 0.174398,
+                      "estimated_total_cost": 252.0
+                    }
+                  ],
+                  "group_by": true,
+                  "functions": [
+                    "sum(orders.total)"
+                  ],
+                  "operation": "Group aggregate: sum(orders.total)",
+                  "access_type": "aggregate",
+                  "actual_rows": 400.0,
+                  "actual_loops": 1,
+                  "estimated_rows": 400.0,
+                  "actual_last_row_ms": 2.302134,
+                  "actual_first_row_ms": 0.18080200000000002,
+                  "estimated_total_cost": 497.0
+                }
+              ],
+              "condition": "(sum(orders.total) > 5000)",
+              "operation": "Filter: (sum(orders.total) > 5000)",
+              "access_type": "filter",
+              "actual_rows": 0.0,
+              "actual_loops": 1,
+              "estimated_rows": 400.0,
+              "actual_last_row_ms": 2.3557650000000003,
+              "actual_first_row_ms": 2.3557650000000003,
+              "estimated_total_cost": 497.0
+            }
+          ],
+          "operation": "Materialize CTE big",
+          "access_type": "materialize",
+          "actual_rows": 0.0,
+          "actual_loops": 1,
+          "estimated_rows": 400.0,
+          "actual_last_row_ms": 2.364309,
+          "actual_first_row_ms": 2.364309,
+          "estimated_total_cost": 537.0,
+          "estimated_first_row_cost": 537.0
+        }
+      ],
+      "operation": "Table scan on big",
+      "table_name": "big",
+      "access_type": "table",
+      "actual_rows": 0.0,
+      "actual_loops": 1,
+      "used_columns": [
+        "customer_id",
+        "s"
+      ],
+      "estimated_rows": 400.0,
+      "actual_last_row_ms": 2.3658020000000004,
+      "actual_first_row_ms": 2.3658020000000004,
+      "estimated_total_cost": 544.5,
+      "estimated_first_row_cost": 537.01875
+    },
+    {
+      "alias": "c",
+      "covering": false,
+      "operation": "Single-row index lookup on c using PRIMARY (id=big.customer_id)",
+      "index_name": "PRIMARY",
+      "table_name": "customers",
+      "access_type": "index",
+      "actual_rows": null,
+      "schema_name": "shop",
+      "actual_loops": null,
+      "used_columns": [
+        "id",
+        "email"
+      ],
+      "estimated_rows": 1.0,
+      "lookup_condition": "id=big.customer_id",
+      "index_access_type": "index_lookup",
+      "actual_last_row_ms": null,
+      "actual_first_row_ms": null,
+      "estimated_total_cost": 0.25004081632653063
+    }
+  ],
+  "join_type": "inner join",
+  "operation": "Nested loop inner join",
+  "query_type": "select",
+  "access_type": "join",
+  "actual_rows": 0.0,
+  "actual_loops": 1,
+  "estimated_rows": 400.0,
+  "join_algorithm": "nested_loop",
+  "actual_last_row_ms": 2.366607,
+  "actual_first_row_ms": 2.366607,
+  "estimated_total_cost": 1197.0
+}

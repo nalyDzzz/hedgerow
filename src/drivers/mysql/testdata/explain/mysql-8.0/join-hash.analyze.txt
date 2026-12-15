@@ -1,0 +1,5 @@
+-> Filter: ((b.id <> a.id) and (b.full_name = a.full_name))  (cost=16046 rows=14400) (actual time=0.172..0.629 rows=2464 loops=1)
+    -> Inner hash join (<hash>(b.full_name)=<hash>(a.full_name))  (cost=16046 rows=14400) (actual time=0.17..0.345 rows=2864 loops=1)
+        -> Table scan on b  (cost=0.0199 rows=400) (actual time=0.0167..0.0651 rows=400 loops=1)
+        -> Hash
+            -> Table scan on a  (cost=41.5 rows=400) (actual time=0.0293..0.0831 rows=400 loops=1)

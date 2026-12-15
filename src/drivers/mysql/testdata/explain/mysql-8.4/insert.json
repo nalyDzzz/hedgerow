@@ -1,0 +1,19 @@
+{
+  "query": "insert into `shop`.`products` (`shop`.`products`.`sku`,`shop`.`products`.`name`,`shop`.`products`.`price`) values ('X-1','Y',1)",
+  "inputs": [
+    {
+      "operation": "Rows fetched before execution",
+      "access_type": "rows_fetched_before_execution"
+    }
+  ],
+  "operation": "Insert into products",
+  "query_type": "insert",
+  "table_name": "products",
+  "access_type": "insert_values",
+  "schema_name": "shop",
+  "used_columns": [
+    "sku",
+    "name",
+    "price"
+  ]
+}

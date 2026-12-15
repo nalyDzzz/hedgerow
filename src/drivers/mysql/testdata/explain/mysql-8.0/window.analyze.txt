@@ -1,0 +1,3 @@
+-> Window aggregate: rank() OVER (PARTITION BY orders.`status` ORDER BY orders.total desc )   (actual time=0.665..1.27 rows=2500 loops=1)
+    -> Sort: orders.`status`, orders.total DESC  (cost=252 rows=2450) (actual time=0.659..0.733 rows=2500 loops=1)
+        -> Table scan on orders  (cost=252 rows=2450) (actual time=0.0532..0.315 rows=2500 loops=1)

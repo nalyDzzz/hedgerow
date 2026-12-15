@@ -247,6 +247,103 @@ export interface ExecuteOptions {
   offset?: number
 }
 
+/** Something about a step of a plan that can make a statement slow. */
+export interface PlanFlag {
+  kind: 'full-scan' | 'index-scan' | 'join-without-index' | 'sort' | 'temporary'
+  /** A few words to show beside the step, such as `Full table scan`. */
+  label: string
+  /** What it means for this step, in a sentence fit to show a person as-is. */
+  detail: string
+}
+
+/** How one step went when the statement was run to measure it. */
+export interface PlanMeasure {
+  /** How many times the step ran. Zero for a step that never ran, and then the rest is zero too. */
+  loops: number
+  /** The rows it gave, on average each time it ran. */
+  rows: number
+  /** Milliseconds until its first row, on average each time it ran. */
+  firstRowMs: number
+  /** Milliseconds until its last row, on average each time it ran. */
+  lastRowMs: number
+}
+
+/** One step of the way a database runs a statement, with the steps that feed it rows. */
+export interface PlanStep {
+  /** What the step does, as the database words it: `Table scan on orders`, `Nested loop inner join`. */
+  operation: string
+  /** A title the database puts over the step, such as `Hash` or `Select #2 (subquery in projection; dependent)`. */
+  heading?: string
+  /** The table the step reads, by the name the statement gives it: an alias, when it has one. */
+  table?: string
+  /** The index it reads the table through. */
+  index?: string
+  /** A condition it tests the rows against, in the database's SQL. */
+  condition?: string
+  /** The rows the database expects the step to give, each time it runs. */
+  rows?: number
+  /** What the database expects the step to cost, in its own units, as it reports it. */
+  cost?: number
+  /** How the step went, when the statement was run to measure it. Absent for a plan that only estimates. */
+  measured?: PlanMeasure
+  /** What may make the step slow. */
+  flags: PlanFlag[]
+  /** Everything else the database says about the step, as a label and text, in the order it says it. */
+  details: { label: string; value: string }[]
+  /** The steps whose rows this one takes, in the order the database gives them. */
+  inputs: PlanStep[]
+}
+
+/** How a database means to run a statement, or how it ran one. */
+export interface QueryPlan {
+  /**
+   * The steps the statement starts from: usually one, which gives the result. A
+   * statement can have more, such as a subquery the database runs on its own.
+   */
+  steps: PlanStep[]
+  /** True when the statement was run to measure each step. */
+  measured: boolean
+  /** Things to know about the plan as a whole, in sentences fit to show a person as-is. */
+  notes: string[]
+  /** What the database answered, unchanged, for whoever wants every detail. */
+  raw: string
+  /** What `raw` is written in. */
+  rawFormat: 'json' | 'text'
+}
+
+export interface PlanResult {
+  kind: 'plan'
+  plan: QueryPlan
+  durationMs: number
+}
+
+/**
+ * Explain Analyze was asked for a statement that does more than read, without
+ * `ExplainOptions.confirmed`. Nothing was run.
+ */
+export interface UnconfirmedResult {
+  kind: 'unconfirmed'
+  /** Why running it needs a yes first, in a sentence fit to show a person as-is. */
+  reason: string
+}
+
+/** A plan, or why there is none, with the state of the session as `StatementResult` gives it. */
+export type ExplainedResult = (PlanResult | ErrorResult) &
+  Pick<StatementResult, 'database' | 'transaction' | 'backslashEscapes'>
+
+export type ExplainResult = ExplainedResult | UnconfirmedResult
+
+export interface ExplainOptions {
+  /** Runs the statement as well, and measures each step. Only a plan is made otherwise, and nothing runs. */
+  analyze: boolean
+  /**
+   * With `analyze`, runs a statement that does more than read. Without it, such
+   * a statement is not run, and the answer is `UnconfirmedResult`, so that the
+   * person can be asked first.
+   */
+  confirmed?: boolean
+}
+
 /**
  * How a table's rows are narrowed and ordered when it is opened. Both parts are
  * text in the database's own SQL, as a person would type them: the app passes

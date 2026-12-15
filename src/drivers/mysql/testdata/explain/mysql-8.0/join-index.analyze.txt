@@ -1,0 +1,3 @@
+-> Nested loop inner join  (cost=1073 rows=2857) (actual time=0.0492..2.14 rows=2464 loops=1)
+    -> Table scan on a  (cost=41.5 rows=400) (actual time=0.0241..0.0904 rows=400 loops=1)
+    -> Index lookup on b using customers_full_name (full_name=a.full_name), with index condition: (b.id <> a.id)  (cost=1.79 rows=7.14) (actual time=0.00286..0.00483 rows=6.16 loops=400)

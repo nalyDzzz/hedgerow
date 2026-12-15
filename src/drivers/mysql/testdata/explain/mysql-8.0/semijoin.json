@@ -1,0 +1,75 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "416.16"
+    },
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "customers",
+          "access_type": "ALL",
+          "possible_keys": [
+            "PRIMARY"
+          ],
+          "rows_examined_per_scan": 400,
+          "rows_produced_per_join": 400,
+          "filtered": "100.00",
+          "cost_info": {
+            "read_cost": "1.50",
+            "eval_cost": "40.00",
+            "prefix_cost": "41.50",
+            "data_read_per_join": "500K"
+          },
+          "used_columns": [
+            "id",
+            "email",
+            "full_name",
+            "country",
+            "is_active",
+            "preferences",
+            "created_at"
+          ]
+        }
+      },
+      {
+        "table": {
+          "table_name": "<subquery2>",
+          "access_type": "eq_ref",
+          "key": "<auto_distinct_key>",
+          "key_length": "4",
+          "ref": [
+            "shop.customers.id"
+          ],
+          "rows_examined_per_scan": 1,
+          "materialized_from_subquery": {
+            "using_temporary_table": true,
+            "query_block": {
+              "table": {
+                "table_name": "orders",
+                "access_type": "ALL",
+                "possible_keys": [
+                  "orders_customer"
+                ],
+                "rows_examined_per_scan": 2450,
+                "rows_produced_per_join": 816,
+                "filtered": "33.33",
+                "cost_info": {
+                  "read_cost": "170.34",
+                  "eval_cost": "81.66",
+                  "prefix_cost": "252.00",
+                  "data_read_per_join": "38K"
+                },
+                "used_columns": [
+                  "customer_id",
+                  "total"
+                ],
+                "attached_condition": "(`shop`.`orders`.`total` > 800.00)"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

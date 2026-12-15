@@ -1,0 +1,45 @@
+{
+  "query": "/* select#1 */ select `a`.`email` AS `email`,`b`.`email` AS `email` from `shop`.`customers` `a` join `shop`.`customers` `b` where ((`b`.`full_name` = `a`.`full_name`) and (`b`.`id` <> `a`.`id`))",
+  "inputs": [
+    {
+      "alias": "a",
+      "operation": "Table scan on a",
+      "table_name": "customers",
+      "access_type": "table",
+      "schema_name": "shop",
+      "used_columns": [
+        "id",
+        "email",
+        "full_name"
+      ],
+      "estimated_rows": 400.0,
+      "estimated_total_cost": 41.5
+    },
+    {
+      "alias": "b",
+      "covering": false,
+      "operation": "Index lookup on b using customers_full_name (full_name=a.full_name), with index condition: (b.id <> a.id)",
+      "index_name": "customers_full_name",
+      "table_name": "customers",
+      "access_type": "index",
+      "schema_name": "shop",
+      "used_columns": [
+        "id",
+        "email",
+        "full_name"
+      ],
+      "estimated_rows": 7.142857074737549,
+      "lookup_condition": "full_name=a.full_name",
+      "index_access_type": "index_lookup",
+      "estimated_total_cost": 1.7873214114836284,
+      "pushed_index_condition": "(b.id <> a.id)"
+    }
+  ],
+  "join_type": "inner join",
+  "operation": "Nested loop inner join",
+  "query_type": "select",
+  "access_type": "join",
+  "estimated_rows": 2857.1428298950195,
+  "join_algorithm": "nested_loop",
+  "estimated_total_cost": 1073.2460303163614
+}
