@@ -23,6 +23,9 @@ be added without touching the UI.
 - A schema tree: databases, tables, views, columns and keys. Type in the box above it (Ctrl+P, ⌘P on a Mac)
   to narrow it to the tables whose names hold what you typed, and open one with the arrow keys and Enter
 - A SQL editor with MySQL syntax, schema-aware autocomplete and multiple tabs
+- Query tabs that outlast the app: close Hedgerow, or let it restart for an update, and the tabs come back with
+  their SQL, on the same connections and databases. Results are not kept, and a tab that comes back has run
+  nothing. A tab on a connection that was deleted does not come back
 - Run the statement under the cursor, the selection, or the whole tab; stop a running statement. The
   definition of a stored procedure, function, trigger or event runs as one statement, with or without a
   `DELIMITER` line
@@ -90,8 +93,9 @@ Hedgerow tells you when a newer version is out. Nothing is downloaded or install
 
 - **Windows and Linux:** **Download and install** fetches the new version and checks it against the
   SHA-256 checksum published with the release. Then **Restart now** closes Hedgerow, installs the update and
-  opens it again, or **Later** installs it the next time you close Hedgerow. Your saved connections are kept.
-  Open tabs are not, and the notice says what a restart would close.
+  opens it again, or **Later** installs it the next time you close Hedgerow. Your saved connections are kept,
+  and so are your open tabs and their SQL. Results are not, and the notice says what else a restart would lose,
+  such as changes in the grid that are not saved.
 - **macOS:** the notice hands the new `.dmg` to your browser, and you replace the app yourself. Installing
   from inside the app waits for a signed build
   ([#28](https://github.com/nalyDzzz/hedgerow/issues/28)).
@@ -199,7 +203,7 @@ The app is [Electron](https://www.electronjs.org) with TypeScript throughout.
 | --- | --- |
 | `src/shared` | Types shared by every process: the driver contract and the API the UI calls |
 | `src/drivers` | One folder per database. Plain Node code, no Electron |
-| `src/main` | The main process: window, saved connections, and the bridge to the drivers |
+| `src/main` | The main process: window, saved connections and tabs, and the bridge to the drivers |
 | `src/preload` | Exposes the API to the UI as `window.api` |
 | `src/renderer` | The UI: React, Tailwind, CodeMirror, TanStack Table |
 | `build` | The icon artwork (`icon.svg`, and `icon-small.svg` for tiny sizes) and the icon files made from it |
