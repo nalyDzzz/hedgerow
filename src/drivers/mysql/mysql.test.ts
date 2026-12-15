@@ -16,6 +16,10 @@ import type {
   EditRequest,
   ProgramKind,
   ProgramRef,
+  ExplainResult,
+  PlanResult,
+  PlanStep,
+  QueryPlan,
   ResultColumn,
   RowChange,
   RowsResult,
@@ -230,6 +234,140 @@ describe.skipIf(!port)('mysql driver', () => {
       await expect(pending).rejects.toMatchObject({ code: 'ER_QUERY_INTERRUPTED' })
       expect(Date.now() - started).toBeLessThan(5_000)
       expect(rows(await session.execute('SELECT 1 AS one', options)).rows).toEqual([[1]])
+    })
+  })
+
+  describe('plans', () => {
+    const byName = 'SELECT a.id, b.id FROM crowd a JOIN crowd b ON b.name = a.name AND b.id <> a.id'
+
+    function plan(result: ExplainResult): QueryPlan {
+      expect(result).toMatchObject({ kind: 'plan' })
+      return (result as PlanResult).plan
+    }
+
+    function steps(of: QueryPlan): PlanStep[] {
+      const all = (list: PlanStep[]): PlanStep[] => list.flatMap((step) => [step, ...all(step.inputs)])
+      return all(of.steps)
+    }
+
+    function flags(of: QueryPlan): string[] {
+      return steps(of).flatMap((step) => step.flags.map((flag) => flag.kind))
+    }
+
+    /** The JSON version the session writes plans in, or null on a server older than 8.3, which has only one. */
+    async function jsonVersion(): Promise<string | null> {
+      const result = await session.execute('SELECT @@SESSION.explain_json_format_version', options)
+      return result.kind === 'rows' ? String(result.rows[0][0]) : null
+    }
+
+    async function notes(): Promise<CellValue> {
+      return rows(await session.execute('SELECT COUNT(*) FROM crowd WHERE notes IS NOT NULL', options)).rows[0][0]
+    }
+
+    beforeAll(async () => {
+      await session.setDatabase(DB)
+      await session.execute('CREATE TABLE crowd (id INT PRIMARY KEY, name VARCHAR(40) NOT NULL, notes TEXT)', options)
+      const values = Array.from({ length: 300 }, (_, n) => `(${n}, 'name${n % 40}', NULL)`).join(',')
+      await session.execute(`INSERT INTO crowd VALUES ${values}`, options)
+      await session.execute('ANALYZE TABLE crowd', options)
+    })
+
+    // Tests further on count the tables of the database.
+    afterAll(async () => {
+      await session.execute('DROP TABLE IF EXISTS crowd', options)
+    })
+
+    it('shows a join without a usable index reading every row, and the index once there is one', async () => {
+      const before = plan(await session.explain(byName, { analyze: false }))
+      expect(before.measured).toBe(false)
+      expect(flags(before)).toContain('join-without-index')
+      expect(flags(before).filter((kind) => kind === 'full-scan')).toHaveLength(2)
+
+      await session.execute('CREATE INDEX crowd_name ON crowd (name)', options)
+      try {
+        const after = plan(await session.explain(byName, { analyze: false }))
+        expect(flags(after)).not.toContain('join-without-index')
+        expect(steps(after).some((step) => step.index === 'crowd_name')).toBe(true)
+      } finally {
+        await session.execute('DROP INDEX crowd_name ON crowd', options)
+      }
+    })
+
+    it('measures a statement that reads, without the row limit, and leaves the session as it was', async () => {
+      const version = await jsonVersion()
+      // A row limit of a few rows, as the last statement leaves the session with.
+      await session.execute('SELECT id FROM crowd', { rowLimit: 5 })
+      const measured = plan(await session.explain(byName, { analyze: true }))
+      expect(measured.measured).toBe(true)
+      const pairs = rows(
+        await session.execute('SELECT COUNT(*) FROM crowd a JOIN crowd b ON b.name = a.name AND b.id <> a.id', options),
+      ).rows[0][0]
+      expect(measured.steps[0].measured?.rows).toBe(Number(pairs))
+      expect(measured.steps[0].operation).not.toMatch(/^Limit/)
+      expect(steps(measured).every((step) => step.measured !== undefined || step.inputs.length > 0)).toBe(true)
+      expect(await jsonVersion()).toBe(version)
+    })
+
+    it('asks before measuring a statement that does more than read, and runs nothing', async () => {
+      expect(await session.explain('UPDATE crowd SET notes = 1', { analyze: true })).toMatchObject({
+        kind: 'unconfirmed',
+        reason: expect.stringMatching(/may change data/),
+      })
+      expect(await session.explain('SELECT * FROM crowd FOR UPDATE', { analyze: true })).toMatchObject({
+        kind: 'unconfirmed',
+        reason: expect.stringMatching(/locks the rows/),
+      })
+      expect(await session.explain('SELECT @n := id FROM crowd', { analyze: true })).toMatchObject({ kind: 'unconfirmed' })
+      expect(await notes()).toBe(0)
+      // A plan alone runs nothing, so it needs no yes.
+      expect(plan(await session.explain('UPDATE crowd SET notes = 1', { analyze: false })).measured).toBe(false)
+    })
+
+    it('gives the classic plan of a single-table UPDATE or DELETE, which MySQL does not run as a tree', async () => {
+      const version = await jsonVersion()
+      const planned = plan(await session.explain("UPDATE crowd SET notes = 'x' WHERE name = 'name1'", { analyze: false }))
+      expect(planned.steps[0].operation).toBe('Update crowd')
+      expect(flags(planned)).toContain('full-scan')
+      expect(planned.notes).toEqual([])
+
+      const confirmed = plan(
+        await session.explain("DELETE FROM crowd WHERE name = 'name1'", { analyze: true, confirmed: true }),
+      )
+      expect(confirmed.measured).toBe(false)
+      expect(confirmed.steps[0].operation).toBe('Delete from crowd')
+      expect(confirmed.notes[0]).toMatch(/single-table UPDATE or DELETE/)
+      expect(rows(await session.execute("SELECT COUNT(*) FROM crowd WHERE name = 'name1'", options)).rows).toEqual([[8]])
+      expect(await jsonVersion()).toBe(version)
+    })
+
+    it('says why there is no plan', async () => {
+      expect(await session.explain('SHOW TABLES', { analyze: false })).toMatchObject({
+        kind: 'error',
+        code: 'NOT_EXPLAINABLE',
+      })
+      expect(await session.explain('SELECT * FROM no_such_table', { analyze: true })).toMatchObject({
+        kind: 'error',
+        code: 'ER_NO_SUCH_TABLE',
+        database: DB,
+        transaction: false,
+      })
+    })
+
+    it('can be stopped while it measures, and shows what it measured until then', async () => {
+      const version = await jsonVersion()
+      const started = Date.now()
+      // Fifteen seconds of work, a twentieth of a second for each row, unless it is stopped.
+      const pending = session.explain('SELECT COUNT(*) FROM crowd WHERE SLEEP(0.05) = 0', { analyze: true })
+      setTimeout(() => void session.cancel(), 400)
+      const stopped = plan(await pending)
+      expect(Date.now() - started).toBeLessThan(5_000)
+      expect(stopped.notes).toEqual(['Stopped before it finished. The measures cover only what ran until then.'])
+      const scanned = steps(stopped).find((step) => step.inputs.length === 0)
+      expect(scanned?.measured?.rows).toBeGreaterThan(0)
+      expect(scanned?.measured?.rows).toBeLessThan(300)
+      expect(await session.explain('SELECT 1', { analyze: false })).toMatchObject({ kind: 'plan' })
+      expect(await jsonVersion()).toBe(version)
+      expect(plan(await session.explain('SELECT 1', { analyze: true })).measured).toBe(true)
     })
   })
 

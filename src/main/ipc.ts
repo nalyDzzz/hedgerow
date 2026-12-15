@@ -103,6 +103,7 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
       setDatabase: (sessionId, database) => host.call('setDatabase', sessionId, database),
       execute: (sessionId, sql, options) => host.call('execute', sessionId, sql, options),
       countRows: (sessionId, sql) => host.call('countRows', sessionId, sql),
+      explain: (sessionId, sql, options) => host.call('explain', sessionId, sql, options),
       cancel: (sessionId) => host.call('cancel', sessionId),
       tableQuery: (sessionId, table, view) => host.call('tableQuery', sessionId, table, view),
       changeView: (sessionId, view, change) => host.call('changeView', sessionId, view, change),

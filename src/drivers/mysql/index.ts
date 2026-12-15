@@ -16,6 +16,9 @@ import type {
   ProgramInfo,
   ProgramRef,
   ProgramScript,
+  ExplainOptions,
+  ExplainResult,
+  QueryPlan,
   ResultColumn,
   RoutineInfo,
   ResultEditing,
@@ -32,6 +35,7 @@ import type {
   ViewChange,
 } from '@shared/driver'
 import { DriverError } from '../error'
+import { analyzeAsText, explainable, jsonHasNoTree, planFromJson, planFromTree, textHasNoTree } from './explain'
 import { parseCreateTable, renamesColumns, schemaPlan } from './ddl'
 import { PROGRAM_WORD, callScript, definerOf, eventSchedule, quoteProgram, sourceScript, type SourceContext } from './programs'
 import {
@@ -71,6 +75,7 @@ const FLAG_SET = 2048
 const FLAG_PART_OF_KEY = 16384
 const ER_QUERY_INTERRUPTED = 1317
 const ER_PARSE_ERROR = 1064
+const ER_UNKNOWN_SYSTEM_VARIABLE = 1193
 /**
  * What the server says when a query cannot be counted inside another one: two
  * columns share a name, the server takes the query alone but not in brackets,
@@ -78,6 +83,10 @@ const ER_PARSE_ERROR = 1064
  * SQL_CALC_FOUND_ROWS may only stand in the outermost query.
  */
 const CANNOT_NEST = new Set([1060, ER_PARSE_ERROR, 1234, 1235])
+/** Said of a plan that MySQL could not measure, because it does not run the statement as a tree of steps. */
+const NO_TREE =
+  'MySQL plans a single-table UPDATE or DELETE without the tree of steps it uses for other statements, and ' +
+  'cannot measure one as it runs. This is the plan it gives instead, with its estimates.'
 /** Bit of the status the server sends with every answer: a transaction is open. */
 const STATUS_IN_TRANSACTION = 1
 /** Another bit of it: each statement is committed by itself, unless a transaction was started. */
@@ -756,6 +765,131 @@ class MysqlSession implements DriverSession {
       this.running = false
       // A stop may still be on its way, and must not land on what runs next.
       if (!this.closed) await this.settle().catch(() => {})
+    }
+  }
+
+  async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
+    if (options.analyze && !options.confirmed && (!isQuery(sql) || locksRows(sql))) {
+      return {
+        kind: 'unconfirmed',
+        reason: locksRows(sql)
+          ? 'Explain Analyze runs the statement to measure it, and this one locks the rows it reads until its ' +
+            'transaction ends.'
+          : 'Explain Analyze runs the statement to measure it, and this one does more than read: running it may ' +
+            'change data.',
+      }
+    }
+    const started = performance.now()
+    const elapsed = () => Math.round((performance.now() - started) * 10) / 10
+    /** The JSON version the session had, while it is set to another one for the plan. */
+    let restore = null as string | null
+    try {
+      this.assertOpen()
+      if (!explainable(sql)) {
+        throw new DriverError(
+          'MySQL explains SELECT, TABLE, INSERT, REPLACE, UPDATE and DELETE statements. This statement is none of ' +
+            'them, so there is no plan to show.',
+          'NOT_EXPLAINABLE',
+        )
+      }
+      this.begin()
+      await this.settle()
+      // A row limit would be planned as part of the statement, and would cut a measured one short.
+      await this.setSelectLimit(null)
+      const body = statementBody(sql)
+      const answer = async (statement: string) => {
+        if (this.cancelRequested) {
+          throw Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_INTERRUPTED' })
+        }
+        const said = (await queryRows(this.connection, statement))[0]?.[0]
+        if (typeof said !== 'string') throw new DriverError('MySQL answered with no plan.', 'NO_PLAN')
+        return said
+      }
+      /** Has the session write JSON in `version`, which the server has unless it is older than 8.3. */
+      const useVersion = async (version: number) => {
+        const [now] = (await queryRows(this.connection, 'SELECT @@SESSION.explain_json_format_version'))[0] ?? []
+        if (String(now) === String(version)) return
+        await queryRows(this.connection, `SET @@SESSION.explain_json_format_version = ${version}`)
+        restore ??= String(now)
+      }
+      const version2 = await useVersion(2).then(
+        () => true,
+        (error: MysqlError) => {
+          if (error.errno === ER_UNKNOWN_SYSTEM_VARIABLE) return false
+          throw error
+        },
+      )
+      /** The classic plan, for a statement MySQL does not run as a tree, or a server that cannot write one. */
+      const classic = async () => {
+        if (version2) await useVersion(1)
+        return planFromJson(await answer(`EXPLAIN FORMAT=JSON ${body}`), false)
+      }
+      let plan: QueryPlan
+      if (!options.analyze) {
+        const raw = await answer(`EXPLAIN FORMAT=JSON ${body}`)
+        plan = version2 && jsonHasNoTree(raw) ? await classic() : planFromJson(raw, false)
+      } else if (version2) {
+        const raw = await answer(`EXPLAIN ANALYZE FORMAT=JSON ${body}`)
+        plan = jsonHasNoTree(raw) ? { ...(await classic()), notes: [NO_TREE] } : planFromJson(raw, true)
+      } else {
+        const measure = analyzeAsText(this.serverVersion)
+        if (!measure) {
+          throw new DriverError(
+            `Explain Analyze needs MySQL 8.0.18 or later, and this server is ${this.serverVersion || 'older'}. ` +
+              'Explain shows the plan without running the statement.',
+            'NOT_SUPPORTED',
+          )
+        }
+        const raw = await answer(`${measure} ${body}`)
+        plan = textHasNoTree(raw) ? { ...(await classic()), notes: [NO_TREE] } : planFromTree(raw)
+      }
+      // MySQL answers a stopped EXPLAIN ANALYZE with what it measured until then. A kill is sent only while it runs.
+      if (options.analyze && plan.measured && this.strayKill) {
+        plan.notes.push('Stopped before it finished. The measures cover only what ran until then.')
+      }
+      if (options.analyze && !plan.measured && plan.notes.length === 0) {
+        plan.notes.push('MySQL plans this statement without running it, even when asked to measure it, so these are its estimates.')
+      }
+      const durationMs = elapsed()
+      this.running = false
+      // What follows are our own statements, and a kill sent for the plan must not reach them.
+      await this.settle()
+      if (restore !== null) {
+        await queryRows(this.connection, `SET @@SESSION.explain_json_format_version = ${Number(restore)}`)
+        restore = null
+      }
+      const transaction = await this.transactionOpen(!options.analyze || isQuery(sql))
+      return {
+        kind: 'plan',
+        plan,
+        durationMs,
+        database: this.currentDatabase,
+        transaction,
+        backslashEscapes: this.escapes,
+      }
+    } catch (error) {
+      this.running = false
+      const failure = error as MysqlError
+      if (failure.fatal) this.closed = true
+      const durationMs = elapsed()
+      if (!this.closed) {
+        await this.settle().catch(() => {})
+        if (restore !== null) {
+          await queryRows(this.connection, `SET @@SESSION.explain_json_format_version = ${Number(restore)}`).catch(() => {})
+        }
+      }
+      return {
+        kind: 'error',
+        message: failure.sqlMessage || failure.message || 'The plan could not be made.',
+        code: failure.code,
+        ...(this.closed ? { connectionLost: true } : {}),
+        durationMs,
+        database: this.currentDatabase,
+        transaction: await this.transactionOpen(!options.analyze || isQuery(sql)),
+        backslashEscapes: this.escapes,
+      }
+    } finally {
+      this.running = false
     }
   }
 

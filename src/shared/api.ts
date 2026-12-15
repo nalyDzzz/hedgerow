@@ -9,6 +9,8 @@ import type {
   ExecuteOptions,
   ProgramRef,
   ProgramScript,
+  ExplainOptions,
+  ExplainResult,
   RowCount,
   SaveResult,
   SchemaChange,
@@ -172,6 +174,8 @@ export interface AppApi {
     execute(sessionId: string, sql: string, options: ExecuteOptions): Promise<StatementResult>
     /** How many rows a statement whose result is `pageable` returns with no row limit. Runs it again; `cancel` stops it. */
     countRows(sessionId: string, sql: string): Promise<RowCount>
+    /** How the database would run one statement, or with `analyze` how it ran it. `cancel` stops it. */
+    explain(sessionId: string, sql: string, options: ExplainOptions): Promise<ExplainResult>
     cancel(sessionId: string): Promise<void>
     /** The statement that shows a table's rows, or the rows a view keeps, written by the driver. */
     tableQuery(sessionId: string, table: TableRef, view?: TableView): Promise<string>
@@ -259,6 +263,7 @@ export const API_CHANNELS = [
   'sessions:setDatabase',
   'sessions:execute',
   'sessions:countRows',
+  'sessions:explain',
   'sessions:cancel',
   'sessions:tableQuery',
   'sessions:changeView',

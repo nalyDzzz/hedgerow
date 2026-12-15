@@ -72,6 +72,7 @@ const handlers: Handlers = {
   setDatabase: (sessionId, database) => session(sessionId).setDatabase(database),
   execute: (sessionId, sql, options) => session(sessionId).execute(sql, options),
   countRows: (sessionId, sql) => session(sessionId).countRows(sql),
+  explain: (sessionId, sql, options) => session(sessionId).explain(sql, options),
   cancel: (sessionId) => session(sessionId).cancel(),
   tableQuery: (sessionId, table, view) => session(sessionId).tableQuery(table, view),
   changeView: (sessionId, view, change) => session(sessionId).changeView(view, change),
