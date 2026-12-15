@@ -975,7 +975,8 @@ class MysqlSession implements DriverSession {
   }
 
   async rowsAsSql(request: RowsAsSql): Promise<string> {
-    return rowsAsSql(request, await this.sqlMode())
+    // Written to be run anywhere, so how this session reads a string does not come into it.
+    return rowsAsSql(request)
   }
 
   async applyEdits(statements: string[]): Promise<SaveResult> {

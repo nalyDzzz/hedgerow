@@ -348,8 +348,7 @@ describe('a condition written from a cell', () => {
 })
 
 describe('rows written out as INSERT statements', () => {
-  const insert = (columns: ResultColumn[], rows: CellValue[][], mode = usual) =>
-    rowsAsSql({ kind: 'insert', columns, rows }, mode)
+  const insert = (columns: ResultColumn[], rows: CellValue[][]) => rowsAsSql({ kind: 'insert', columns, rows })
 
   it('writes one statement for each row, into the table the columns are stored in', () => {
     expect(
@@ -372,11 +371,12 @@ describe('rows written out as INSERT statements', () => {
     )
   })
 
-  it('quotes text the way the session reads it, and keeps line breaks', () => {
-    expect(insert([title], [['C:\\temp\nnext']], literalBackslash)).toBe(
-      "INSERT INTO `shop`.`items` (`title`) VALUES ('C:\\temp\nnext');",
-    )
-    expect(insert([title], [['C:\\temp']])).toBe("INSERT INTO `shop`.`items` (`title`) VALUES ('C:\\\\temp');")
+  it('writes text so that it reads the same whether or not a session takes a backslash as an escape', () => {
+    // Doubled, a quote reads the same either way.
+    expect(insert([title], [["it's\nnext"]])).toBe("INSERT INTO `shop`.`items` (`title`) VALUES ('it''s\nnext');")
+    // A backslash does not, so text that holds one is written as hex. "C:\" is 43 3A 5C, and é is C3 A9 in UTF-8.
+    expect(insert([title], [['C:\\é']])).toBe("INSERT INTO `shop`.`items` (`title`) VALUES (_utf8mb4 X'433A5CC3A9');")
+    expect(insert([title], [['a\0b']])).toBe("INSERT INTO `shop`.`items` (`title`) VALUES (_utf8mb4 X'610062');")
   })
 
   it('writes a binary value as hex, but not one that was only loaded in part', () => {
@@ -409,8 +409,7 @@ describe('rows written out as INSERT statements', () => {
 })
 
 describe('rows written out as a WHERE clause', () => {
-  const where = (columns: ResultColumn[], rows: CellValue[][], mode = usual) =>
-    rowsAsSql({ kind: 'where', columns, rows }, mode)
+  const where = (columns: ResultColumn[], rows: CellValue[][]) => rowsAsSql({ kind: 'where', columns, rows })
 
   it('lists the values of one column', () => {
     expect(where([id], [[3], [1], [3], ['9007199254740993']])).toBe('WHERE `id` IN (3, 1, 9007199254740993)')
@@ -441,6 +440,10 @@ describe('rows written out as a WHERE clause', () => {
     expect(where([tags], [['["a"]'], ['[]']])).toBe(
       'WHERE `tags` = CAST(\'["a"]\' AS JSON)\n   OR `tags` = CAST(\'[]\' AS JSON)',
     )
+  })
+
+  it('writes text with a backslash in it as hex, as INSERT statements do', () => {
+    expect(where([title], [['C:\\']])).toBe("WHERE `title` = _utf8mb4 X'433A5C'")
   })
 
   it('names each column by its table when they come from more than one', () => {

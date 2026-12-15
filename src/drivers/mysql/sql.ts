@@ -149,10 +149,10 @@ function isApproximate(column: ResultColumn): boolean {
   return /^(FLOAT|DOUBLE)/.test(column.dbType)
 }
 
-/** A value written to be compared with what a column holds. */
-function comparable(value: Exclude<CellValue, null>, column: ResultColumn, mode: SqlMode): string {
+/** A value, already written as a literal, made ready to be compared with what a column holds. */
+function comparable(written: string, column: ResultColumn): string {
   // Compared with plain text, a JSON document matches nothing: the text has to be read as JSON too.
-  return column.kind === 'json' ? `CAST(${literal(value, column, mode)} AS JSON)` : literal(value, column, mode)
+  return column.kind === 'json' ? `CAST(${written} AS JSON)` : written
 }
 
 /** The test that a column holds a value, or with `exclude` that it does not, as it would stand after WHERE. */
@@ -166,7 +166,7 @@ export function columnTest(column: ResultColumn, value: CellValue, exclude: bool
       'INEXACT',
     )
   }
-  const written = comparable(value, column, mode)
+  const written = comparable(literal(value, column, mode), column)
   if (!exclude) return `${name} = ${written}`
   // A row that holds NULL does not hold this value either, but `<>` alone would drop it.
   return column.nullable ? `(${name} <> ${written} OR ${name} IS NULL)` : `${name} <> ${written}`
@@ -324,9 +324,26 @@ export function editStatements({ columns, editing, changes }: EditRequest, mode:
 }
 
 /** Rows written out as SQL for a person to copy, as `RowsAsSql` asks. */
-export function rowsAsSql({ kind, columns, rows }: RowsAsSql, mode: SqlMode): string {
+export function rowsAsSql({ kind, columns, rows }: RowsAsSql): string {
   if (columns.length === 0 || rows.length === 0) throw new DriverError('There are no values to write.', 'NOTHING_TO_WRITE')
-  return kind === 'insert' ? insertStatements(columns, rows, mode) : whereClause(columns, rows, mode)
+  return kind === 'insert' ? insertStatements(columns, rows) : whereClause(columns, rows)
+}
+
+/**
+ * A value written for SQL that is copied, and may be run in another session
+ * than the one it was read in. It reads the same whether or not that session
+ * takes a backslash as an escape: a quote is doubled, which both read alike,
+ * and text that holds a backslash or a NUL is written as the hex of its UTF-8
+ * bytes. Written for one way and run the other, a backslash would change the
+ * value, or end the string early and run what follows it.
+ */
+function copiedLiteral(value: CellValue, column: ResultColumn): string {
+  if (typeof value === 'string' && column.kind !== 'number' && /[\\\0]/.test(value)) {
+    const hex = Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    return `_utf8mb4 X'${hex.toUpperCase()}'`
+  }
+  // With no backslash in it, text is written the same for either kind of session.
+  return literal(value, column, { backslashEscapes: false })
 }
 
 /**
@@ -334,7 +351,7 @@ export function rowsAsSql({ kind, columns, rows }: RowsAsSql, mode: SqlMode): st
  * naming the columns as the table does. The table is named in full, so the
  * statements mean the same whichever database they are run in.
  */
-export function insertStatements(columns: ResultColumn[], rows: CellValue[][], mode: SqlMode): string {
+export function insertStatements(columns: ResultColumn[], rows: CellValue[][]): string {
   const table = columns[0].source
   for (const column of columns) {
     if (!column.source) {
@@ -355,7 +372,7 @@ export function insertStatements(columns: ResultColumn[], rows: CellValue[][], m
   if (twice) throw new DriverError(`${twice} is there twice, and a row can give a column only one value.`, 'TWICE')
 
   const into = `INSERT INTO ${quoteTable(table!)} (${names.join(', ')}) VALUES`
-  return rows.map((row) => `${into} (${row.map((value, at) => literal(value, columns[at], mode)).join(', ')});`).join('\n')
+  return rows.map((row) => `${into} (${row.map((value, at) => copiedLiteral(value, columns[at])).join(', ')});`).join('\n')
 }
 
 /**
@@ -364,7 +381,7 @@ export function insertStatements(columns: ResultColumn[], rows: CellValue[][], m
  * a list. When the columns come from more than one table of a join, each is
  * named by the table the query read it as, so the clause fits that query.
  */
-export function whereClause(columns: ResultColumn[], rows: CellValue[][], mode: SqlMode): string {
+export function whereClause(columns: ResultColumn[], rows: CellValue[][]): string {
   const qualify = new Set(columns.map((column) => column.table)).size > 1
   const names = columns.map((column) => {
     if (isApproximate(column)) {
@@ -382,7 +399,7 @@ export function whereClause(columns: ResultColumn[], rows: CellValue[][], mode: 
   // A JSON document is compared one at a time: it has to be read as JSON first.
   if (columns.length === 1 && columns[0].kind !== 'json') {
     const [name] = names
-    const values = unique(rows.flatMap(([value]) => (value === null ? [] : [literal(value, columns[0], mode)])))
+    const values = unique(rows.flatMap(([value]) => (value === null ? [] : [copiedLiteral(value, columns[0])])))
     const terms =
       values.length === 0 ? [] : values.length === 1 ? [`${name} = ${values[0]}`] : [`${name} IN (${values.join(', ')})`]
     if (rows.some(([value]) => value === null)) terms.push(`${name} IS NULL`)
@@ -392,7 +409,9 @@ export function whereClause(columns: ResultColumn[], rows: CellValue[][], mode: 
   const conditions = unique(
     rows.map((row) =>
       row
-        .map((value, at) => (value === null ? `${names[at]} IS NULL` : `${names[at]} = ${comparable(value, columns[at], mode)}`))
+        .map((value, at) =>
+          value === null ? `${names[at]} IS NULL` : `${names[at]} = ${comparable(copiedLiteral(value, columns[at]), columns[at])}`,
+        )
         .join(' AND '),
     ),
   )

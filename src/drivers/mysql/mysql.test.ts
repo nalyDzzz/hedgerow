@@ -1500,7 +1500,7 @@ describe.skipIf(!port)('mysql driver', () => {
       await run(
         `INSERT INTO copied VALUES
            (1, 'it''s a \\\\ back\\nslash', 12345678901234.5678, 9007199254740993, '{"n": 1.50, "s": "x"}', '2026-01-02 03:04:05.678', x'DEADBEEF', 0.1),
-           (2, '', 0.0001, -1, '[]', NULL, x'', NULL),
+           (2, '', 0.0001, -1, '{"say": "\\\\"hi\\\\" \\\\\\\\ \\\\u00e9"}', NULL, x'', NULL),
            (3, NULL, NULL, NULL, NULL, NULL, NULL, 2.5)`,
       )
     })
@@ -1510,23 +1510,19 @@ describe.skipIf(!port)('mysql driver', () => {
       return select('SELECT * FROM copied ORDER BY id')
     }
 
-    it('writes INSERT statements that put the same rows back', async () => {
+    it('writes INSERT statements that put the same rows back, however the session reads a backslash', async () => {
       const before = await everything()
+      expect(before.rows[0][1]).toContain('\\')
       const statements = await Promise.all(
         before.rows.map((row) => session.rowsAsSql({ kind: 'insert', columns: before.columns, rows: [row] })),
       )
       await run('DELETE FROM copied')
       for (const statement of statements) await run(statement)
       expect((await everything()).rows).toEqual(before.rows)
-    })
 
-    it('writes them the way a session that takes a backslash literally reads them', async () => {
-      const before = await everything()
+      // The same statements, run where a backslash is an ordinary character.
       await run("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')")
       try {
-        const statements = await Promise.all(
-          before.rows.map((row) => session.rowsAsSql({ kind: 'insert', columns: before.columns, rows: [row] })),
-        )
         await run('DELETE FROM copied')
         for (const statement of statements) await run(statement)
       } finally {
