@@ -1545,6 +1545,19 @@ describe.skipIf(!port)('mysql driver', () => {
       expect(where).toBe('WHERE `id` IN (3, 1)')
       expect((await select(`SELECT id FROM copied ${where} ORDER BY id`)).rows).toEqual([[1], [3]])
     })
+
+    it('writes a WHERE clause that can be added to a query that joins tables', async () => {
+      const query = 'SELECT a.id, b.id FROM copied a JOIN copied b ON b.id = a.id'
+      const joined = await select(query)
+      const tables = [...new Set(joined.columns.flatMap((column) => (column.table ? [column.table] : [])))]
+      // Only the first table's column is chosen, and both are called `id`.
+      const where = await session.rowsAsSql({ kind: 'where', columns: [joined.columns[0]], rows: [[3], [1]], tables })
+      expect(where).toBe('WHERE `a`.`id` IN (3, 1)')
+      expect((await select(`${query} ${where} ORDER BY a.id`)).rows).toEqual([
+        [1, 1],
+        [3, 3],
+      ])
+    })
   })
 
   describe('changing tables', () => {

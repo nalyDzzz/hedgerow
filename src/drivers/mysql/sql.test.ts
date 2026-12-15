@@ -456,6 +456,15 @@ describe('rows written out as a WHERE clause', () => {
     )
   })
 
+  it('names a column by its table when the result has columns of another, even if none of them is chosen', () => {
+    // From SELECT o.id, c.id FROM orders o JOIN customers c ..., where `id` alone would be ambiguous.
+    const orderId: ResultColumn = { ...id, table: 'o' }
+    expect(rowsAsSql({ kind: 'where', columns: [orderId], rows: [[1], [2]], tables: ['o', 'c'] })).toBe(
+      'WHERE `o`.`id` IN (1, 2)',
+    )
+    expect(rowsAsSql({ kind: 'where', columns: [orderId], rows: [[1]], tables: ['o'] })).toBe('WHERE `id` = 1')
+  })
+
   it('refuses what a row cannot be found by', () => {
     expect(() => where([column('weight', 'number', 'DOUBLE')], [[1.1]])).toThrow(/approximate numbers/)
     expect(() => where([{ ...title, source: undefined }], [['x']])).toThrow(/not stored in the table/)

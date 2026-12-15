@@ -299,7 +299,9 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             'A new row here has cells that were not given a value, which the table decides. Give them one, or leave them out of the selection.',
           )
         }
-        text = await rowsAsSql(tab.id, { kind: format, columns: cells.columns, rows: cells.rows })
+        // A WHERE clause for a query that joins tables names its columns by table, whichever are copied.
+        const tables = [...new Set(rowsResult?.columns.flatMap((column) => (column.table ? [column.table] : [])))]
+        text = await rowsAsSql(tab.id, { kind: format, columns: cells.columns, rows: cells.rows, tables })
       } else {
         text = rowsAsText(format, cells.columns, cells.rows)
       }
