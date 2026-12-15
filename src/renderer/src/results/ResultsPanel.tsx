@@ -7,6 +7,7 @@ import { rowsAsText } from '@/lib/extract'
 import { cellText, formatCount, formatDuration, plural } from '@/lib/format'
 import { orderIsExact, orderRows } from '@/lib/order'
 import { isPaged, lastPage } from '@/lib/pages'
+import { blockSize, rowLayout, selectedBlock } from '@/lib/selection'
 import { MOD, cn, modalOpen, shortcut } from '@/lib/utils'
 import {
   CONNECTION_LOST,
@@ -22,6 +23,7 @@ import { Pager } from './Pager'
 import { PlanView } from './PlanView'
 import { COPY_FORMATS, ResultsGrid, type CopiedCells, type CopyFormat } from './ResultsGrid'
 import { SaveChangesDialog, type SavePlan } from './SaveChangesDialog'
+import { SelectionFigures } from './SelectionFigures'
 import { StatementButton } from './StatementButton'
 import { TableViewBar } from './TableViewBar'
 import { ValueInspector } from './ValueInspector'
@@ -219,6 +221,11 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
       ? tab.selected
       : null
   const selectedNew = selected && selected.row >= stored ? added[selected.row - stored] : undefined
+  // The grid draws the rows the same way, from the same search and order.
+  const layout = useMemo(() => rowLayout(stored, added.length, visible), [stored, added.length, visible])
+  const block = rowsResult ? selectedBlock(selected, layout, rowsResult.columns.length) : null
+  /** More than one cell is selected, so the bar says what they come to. */
+  const figuresFor = block && blockSize(block) > 1 ? block : null
 
   // The header shows an arrow only while the order in force is the one a click on it made.
   const sorted = table && tab.sorted?.orderBy === tab.view.orderBy ? tab.sorted : null
@@ -316,6 +323,22 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     }
   }
 
+  /** Copies a figure from the bar, and says which was copied. */
+  const copyFigure = async (name: string, text: string) => {
+    if (!entry) return
+    const made = { tabId: tab.id, entryId: entry.id }
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied({ ...made, text: `Copied the ${name}`, failed: false })
+    } catch (error) {
+      setCopied({
+        ...made,
+        text: `Could not copy the ${name}. ${error instanceof Error ? error.message : String(error)}`,
+        failed: true,
+      })
+    }
+  }
+
   const selectedKey = selected ? `${selected.row}:${selected.col}` : null
   const editInPanel = panelEdit !== null && panelEdit.cell === selectedKey
   // A save that emptied the result, or added a row it does not return, still has to say it happened.
@@ -355,7 +378,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
 
         {paged && rowsResult && entry ? (
           // Kept in place while a page loads, so the buttons do not move under the pointer.
-          <span className="flex min-w-0 items-center gap-1.5">
+          // Never narrower than they are, so what comes after them cannot slide under them.
+          <span className="flex shrink-0 items-center gap-1.5">
             <Pager
               offset={offset}
               shown={stored}
@@ -388,7 +412,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             Running…
           </span>
         ) : entry ? (
-          <span className="flex min-w-0 items-center gap-2">
+          // Only the note that more rows exist can be cut short. Without it, nothing here gives way.
+          <span className={cn('flex items-center gap-2', rowsResult?.truncated ? 'min-w-0' : 'shrink-0')}>
             <span className={cn('shrink-0 font-medium', entry.result.kind === 'error' && 'text-destructive')}>
               {summary(entry)}
             </span>
@@ -412,6 +437,17 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             <CircleCheck className="size-3.5 shrink-0 text-tint" />
             <span className="truncate">{copyNote.text}</span>
           </span>
+        )}
+        {figuresFor && rowsResult && (
+          // After the note, so that the figures stay put under the pointer when it appears.
+          <SelectionFigures
+            result={rowsResult}
+            staged={staged}
+            layout={layout}
+            block={figuresFor}
+            added={added.length}
+            onCopy={(name, text) => void copyFigure(name, text)}
+          />
         )}
         {showNote && <EditingNote result={rowsResult} saved={entry?.saved} outside={entry?.outside} />}
         {changes > 0 && (
