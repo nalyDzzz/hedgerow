@@ -8,6 +8,7 @@ import type {
   ExplainedResult,
   ParameterValue,
   RowChange,
+  RowsAsSql,
   RowsResult,
   SaveResult,
   SchemaChange,
@@ -24,6 +25,7 @@ import { plainNumber } from './lib/format'
 import { lastQueryNumber } from './lib/kept-tabs'
 import type { LocalOrder } from './lib/order'
 import { commentLines, programTabText } from './lib/programs'
+import type { CellSelection } from './lib/selection'
 import { changesSchema } from './lib/sql'
 import { MOD, shortcut } from './lib/utils'
 
@@ -152,7 +154,8 @@ export interface Tab {
   cancelRequested: boolean
   results: ResultEntry[]
   activeResult: number
-  selected: CellRef | null
+  /** The cells selected in the active result. Its row and column are the cell the keyboard is on. */
+  selected: CellSelection | null
   rowLimit: number
   /**
    * The values the tab last ran parameters such as `${customer}` with, by name,
@@ -302,7 +305,7 @@ interface State {
   setRowLimit(id: string, rowLimit: number): void
   run(id: string, statements: string[]): Promise<void>
   cancel(id: string): Promise<void>
-  selectCell(id: string, cell: CellRef | null): void
+  selectCell(id: string, selection: CellSelection | null): void
   setActiveResult(id: string, index: number): void
   /**
    * Shows another page of one of a tab's results: the rows from `offset` on, as
@@ -356,6 +359,8 @@ interface State {
   discardChanges(id: string): void
   /** Asks the driver for the statements that would save the active result's changes. Runs nothing. */
   planSave(id: string): Promise<PlannedSave>
+  /** Asks the driver to write rows out as SQL for a person to copy, on the tab's session. Runs nothing. */
+  rowsAsSql(id: string, request: RowsAsSql): Promise<string>
   /**
    * Runs those statements in one transaction, then reloads the rows to show what
    * was stored. They are run only for the result they were planned for, and only
@@ -568,7 +573,7 @@ export const useStore = create<State>()((set, get) => {
         selected:
           tab.selected && tab.selected.row >= total
             ? total > 0
-              ? { ...tab.selected, row: total - 1 }
+              ? { row: total - 1, col: tab.selected.col }
               : null
             : tab.selected,
       }
@@ -1206,8 +1211,8 @@ export const useStore = create<State>()((set, get) => {
       if (tab.sessionId) await api.sessions.cancel(tab.sessionId).catch(() => {})
     },
 
-    selectCell(id, cell) {
-      patchTab(id, { selected: cell })
+    selectCell(id, selection) {
+      patchTab(id, { selected: selection })
     },
 
     setActiveResult(id, index) {
@@ -1512,6 +1517,16 @@ export const useStore = create<State>()((set, get) => {
         return { entryId: entry.id, staged, statements }
       } catch (error) {
         throw new Error(await explainFailure(id, sessionId, error, 'Save again to reconnect.'))
+      }
+    },
+
+    async rowsAsSql(id, request) {
+      const sessionId = await sessionFor(id)
+      if (!sessionId) throw new Error('This tab was closed.')
+      try {
+        return await api.sessions.rowsAsSql(sessionId, request)
+      } catch (error) {
+        throw new Error(await explainFailure(id, sessionId, error, 'Copy again to reconnect.'))
       }
     },
 

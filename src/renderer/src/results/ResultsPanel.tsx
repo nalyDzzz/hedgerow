@@ -1,8 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, LoaderCircle, Lock, PanelRight, Pencil, Plus } from 'lucide-react'
+import { CircleAlert, CircleCheck, LoaderCircle, Lock, PanelRight, Pencil, Plus, X } from 'lucide-react'
 import type { CellValue, ErrorResult, OkResult, RowsResult } from '@shared/driver'
 import { Button } from '@/components/ui/button'
 import { ResizeHandle } from '@/components/ResizeHandle'
+import { rowsAsText } from '@/lib/extract'
 import { cellText, formatCount, formatDuration, plural } from '@/lib/format'
 import { orderIsExact, orderRows } from '@/lib/order'
 import { isPaged, lastPage } from '@/lib/pages'
@@ -19,7 +20,7 @@ import {
 import { FindBar } from './FindBar'
 import { Pager } from './Pager'
 import { PlanView } from './PlanView'
-import { ResultsGrid } from './ResultsGrid'
+import { COPY_FORMATS, ResultsGrid, type CopiedCells, type CopyFormat } from './ResultsGrid'
 import { SaveChangesDialog, type SavePlan } from './SaveChangesDialog'
 import { StatementButton } from './StatementButton'
 import { TableViewBar } from './TableViewBar'
@@ -163,6 +164,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     setOrder,
     turnPage,
     countRows,
+    rowsAsSql,
   } = useStore.getState()
   const [inspectorWidth, setInspectorWidth] = useState(380)
   /** The cell the grid asked the value panel to edit, as "row:column", and which request that was. */
@@ -171,6 +173,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const [plan, setPlan] = useState<(SavePlan & { tabId: string; entryId: number; staged: StagedChanges }) | null>(null)
   /** Set by a button out here that moves the selection in the grid, for the grid to pick up. */
   const gridWanted = useRef(false)
+  /** What the last Copy as did, in the result it was done in: what it copied, or why it could not. */
+  const [copied, setCopied] = useState<{ tabId: string; entryId: number; text: string; failed: boolean } | null>(null)
 
   const entry = tab.results[tab.activeResult] as ResultEntry | undefined
   const rowsResult = entry?.result.kind === 'rows' ? entry.result : null
@@ -275,6 +279,41 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canSave, tab.id, entry?.id])
 
+  // Said for a moment. Why a copy failed stays until it is read and put away, or something else is done.
+  useEffect(() => {
+    if (!copied || copied.failed) return
+    const timer = setTimeout(() => setCopied(null), 3500)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copyNote = copied && copied.tabId === tab.id && copied.entryId === entry?.id ? copied : null
+
+  const copyAs = async (format: CopyFormat, cells: CopiedCells) => {
+    if (!entry) return
+    const made = { tabId: tab.id, entryId: entry.id }
+    const noun = COPY_FORMATS.find((each) => each.format === format)?.noun ?? format
+    try {
+      let text: string
+      if (format === 'insert' || format === 'where') {
+        if (cells.unset) {
+          throw new Error(
+            'A new row here has cells that were not given a value, which the table decides. Give them one, or leave them out of the selection.',
+          )
+        }
+        text = await rowsAsSql(tab.id, { kind: format, columns: cells.columns, rows: cells.rows })
+      } else {
+        text = rowsAsText(format, cells.columns, cells.rows)
+      }
+      await navigator.clipboard.writeText(text)
+      setCopied({ ...made, text: `Copied ${plural(cells.rows.length, 'row')} as ${noun}`, failed: false })
+    } catch (error) {
+      setCopied({
+        ...made,
+        text: `Could not copy as ${noun}. ${error instanceof Error ? error.message : String(error)}`,
+        failed: true,
+      })
+    }
+  }
+
   const selectedKey = selected ? `${selected.row}:${selected.col}` : null
   const editInPanel = panelEdit !== null && panelEdit.cell === selectedKey
   // A save that emptied the result, or added a row it does not return, still has to say it happened.
@@ -366,6 +405,12 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
 
         <div className="flex-1" />
 
+        {copyNote && !copyNote.failed && (
+          <span className="flex min-w-0 items-center gap-1 text-muted-foreground" role="status">
+            <CircleCheck className="size-3.5 shrink-0 text-tint" />
+            <span className="truncate">{copyNote.text}</span>
+          </span>
+        )}
         {showNote && <EditingNote result={rowsResult} saved={entry?.saved} outside={entry?.outside} />}
         {changes > 0 && (
           <div className="flex shrink-0 items-center gap-1.5">
@@ -437,6 +482,22 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
           <PanelRight />
         </Button>
       </div>
+
+      {copyNote?.failed && (
+        <div className="flex shrink-0 items-start gap-1.5 border-b border-border bg-card px-2 py-1.5 text-[12px] text-destructive" role="alert">
+          <CircleAlert className="mt-px size-3.5 shrink-0" />
+          <span className="selectable min-w-0 flex-1">{copyNote.text}</span>
+          <button
+            type="button"
+            title="Put this away"
+            aria-label="Put this away"
+            className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+            onClick={() => setCopied(null)}
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
 
       {table ? (
         // Its own boxes for each tab, so what was typed in one is not shown in another.
@@ -538,9 +599,11 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                 gridWanted.current = false
                 return wanted
               }}
-              onSelect={(cell) => {
+              onSelect={(selection) => {
                 setPanelEdit(null)
-                selectCell(tab.id, cell)
+                // Why a copy failed was about the cells that were selected then.
+                setCopied((last) => (last?.failed ? null : last))
+                selectCell(tab.id, selection)
               }}
               onOpen={() => setInspectorOpen(true)}
               onEditInPanel={(cell) => {
@@ -578,6 +641,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                       void changeView(tab.id, { kind: 'filter', column: viewColumns[column], value, exclude })
                   : undefined
               }
+              onCopyAs={(format, cells) => void copyAs(format, cells)}
             />
           )}
         </div>

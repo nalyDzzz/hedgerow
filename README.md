@@ -58,6 +58,12 @@ be added without touching the UI.
   as it is
 - A mark on a tab that has a transaction open, and a question before closing it rolls the transaction back
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
+- Select a block of cells by dragging, with Shift and a click or the arrow keys, whole rows from their
+  numbers, or whole columns with Ctrl+click on a header (⌘-click on a Mac). Ctrl+C copies the block as
+  tab-separated text, which pastes into a spreadsheet in the same shape. **Copy as** in the right-click menu
+  writes it as CSV, a Markdown table, JSON, `INSERT` statements or a `WHERE` clause that finds the same
+  rows. The SQL reads the same however the session that runs it treats a backslash, and the start of a
+  binary value that was not loaded whole is never passed off as the whole value
 - Pages for a result longer than the row limit: step to the next page or back, or count the rows and go to
   the last. Each page runs the query again and the editor's statement is left as it is. Only a `SELECT`
   gets pages, and not one that sets variables, writes a file or takes a named lock, since running it again
