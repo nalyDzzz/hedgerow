@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, Database, LoaderCircle, Play, Plus, Square, X } from 'lucide-react'
+import { ChevronDown, Database, History, LoaderCircle, Play, Plus, Square, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/menu'
 import { SqlEditor, focusEditor, runAllStatements, runCurrentStatement } from '@/editor/SqlEditor'
+import { HISTORY_SHORTCUT, useHistory } from './HistoryDialog'
 import { tintStyle } from '@/lib/hues'
 import { MOD, cn } from '@/lib/utils'
 import { ResultsPanel } from '@/results/ResultsPanel'
@@ -167,6 +168,15 @@ function Toolbar({ tab }: { tab: Tab }) {
           Transaction open
         </span>
       )}
+      <div className="flex-1" />
+      <Button
+        variant="ghost"
+        title={`The statements run on this connection (${HISTORY_SHORTCUT})`}
+        onClick={() => useHistory.getState().show(tab.connectionId)}
+      >
+        <History />
+        History
+      </Button>
     </div>
   )
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ConnectionDialog } from '@/components/ConnectionDialog'
 import { DiscardChangesDialog } from '@/components/DiscardChangesDialog'
 import { EmptyState } from '@/components/EmptyState'
+import { HistoryDialog, useHistory } from '@/components/HistoryDialog'
 import { ResizeHandle } from '@/components/ResizeHandle'
 import { Sidebar } from '@/components/Sidebar'
 import { StatusBar } from '@/components/StatusBar'
@@ -9,12 +10,22 @@ import { TitleBar } from '@/components/TitleBar'
 import { UpdateDialog } from '@/components/UpdateDialog'
 import { Workspace } from '@/components/Workspace'
 import { keepTabs } from '@/kept-tabs'
-import { modalOpen } from '@/lib/utils'
+import { isMac, modalOpen } from '@/lib/utils'
 import { SchemaDialogs } from '@/schema/SchemaDialogs'
 import { useActiveConnection, useActiveTab, useStore } from '@/store'
 import { useUpdates } from '@/updates'
 
 const SIDEBAR_WIDTH_KEY = 'sidebarWidth'
+
+/**
+ * Ctrl+Alt+E, or Command+Option+E on a Mac, as in DataGrip. On Windows it is matched by the
+ * letter it types, since there Ctrl+Alt is also AltGr, and AltGr+E types a letter of its own,
+ * such as € or é, on many keyboards.
+ */
+function opensHistory(event: KeyboardEvent): boolean {
+  if (!event.altKey || event.shiftKey) return false
+  return isMac ? event.metaKey && event.code === 'KeyE' : event.ctrlKey && event.key.toLowerCase() === 'e'
+}
 
 export function App() {
   const tab = useActiveTab()
@@ -39,6 +50,15 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (opensHistory(event) && !modalOpen()) {
+        const state = useStore.getState()
+        const active = state.tabs.find((t) => t.id === state.activeTabId)
+        const connectionId = active?.connectionId ?? state.focusedConnectionId
+        if (!connectionId) return
+        event.preventDefault()
+        useHistory.getState().show(connectionId)
+        return
+      }
       if (!(event.ctrlKey || event.metaKey) || event.altKey || modalOpen()) return
       const state = useStore.getState()
       const active = state.tabs.find((t) => t.id === state.activeTabId)
@@ -82,6 +102,7 @@ export function App() {
       <DiscardChangesDialog />
       <SchemaDialogs />
       <UpdateDialog />
+      <HistoryDialog />
     </div>
   )
 }

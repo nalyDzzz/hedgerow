@@ -20,6 +20,7 @@ import {
   lineNumbers,
   placeholder,
 } from '@codemirror/view'
+import { placeStatement, terminated } from '@/lib/history'
 import { dialectFor, splitStatements } from '@/lib/sql'
 import { MOD } from '@/lib/utils'
 import { onStatementWritten, readsBackslashAsEscape, useStore, type SchemaState, type Tab } from '@/store'
@@ -94,6 +95,26 @@ export function runAllStatements(): boolean {
 
 export function focusEditor(): void {
   view?.focus()
+}
+
+/**
+ * Puts a statement into the tab on show in place of the selection, on lines of its own
+ * and ended by a semicolon, and selects it so that Run runs just that. It counts as
+ * typed: Undo takes it out again.
+ */
+export function insertStatement(statement: string): boolean {
+  if (!view) return false
+  const { state } = view
+  const { from, to } = state.selection.main
+  const text = terminated(statement, viewTabId ? readsBackslashAsEscape(viewTabId) : true)
+  const place = placeStatement(state.doc.toString(), from, to, text)
+  view.dispatch({
+    changes: { from: place.from, to: place.to, insert: place.insert },
+    selection: { anchor: place.anchor, head: place.head },
+    scrollIntoView: true,
+    userEvent: 'input.paste',
+  })
+  return true
 }
 
 function sqlSupport(schema: SQLNamespace, database: string | null, backslashEscapes: boolean) {

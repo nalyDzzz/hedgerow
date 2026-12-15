@@ -29,6 +29,12 @@ be added without touching the UI.
 - Run the statement under the cursor, the selection, or the whole tab; stop a running statement. The
   definition of a stored procedure, function, trigger or event runs as one statement, with or without a
   `DELIMITER` line
+- A history of what was run on each connection: search it (Ctrl+Alt+E, ⌘⌥E on a Mac, or **History** above
+  the editor) and put a statement back into the tab, or open it in a new one in the database it ran in. Only the
+  SQL is kept, on this computer, with when it ran, how long it took and whether it failed; results never are.
+  A statement run again moves to the top instead of being listed twice. Each connection keeps its newest 5,000
+  statements, the history can be cleared, and a connection can be set to keep none. What you type or edit and
+  run is recorded; opening a table's rows from the tree is not
 - A mark on a tab that has a transaction open, and a question before closing it rolls the transaction back
 - A results grid that stays fast on large results, with resizable columns and keyboard navigation
 - Pages for a result longer than the row limit: step to the next page or back, or count the rows and go to
@@ -164,7 +170,6 @@ in `package.json` differ. Read the draft, edit its notes, and publish it from th
 
 Planned, roughly in this order:
 
-- Query history ([#2](https://github.com/nalyDzzz/hedgerow/issues/2))
 - PostgreSQL ([#3](https://github.com/nalyDzzz/hedgerow/issues/3)) and SQLite
   ([#4](https://github.com/nalyDzzz/hedgerow/issues/4)) drivers
 - Export results to CSV and JSON ([#5](https://github.com/nalyDzzz/hedgerow/issues/5))
@@ -203,7 +208,7 @@ The app is [Electron](https://www.electronjs.org) with TypeScript throughout.
 | --- | --- |
 | `src/shared` | Types shared by every process: the driver contract and the API the UI calls |
 | `src/drivers` | One folder per database. Plain Node code, no Electron |
-| `src/main` | The main process: window, saved connections and tabs, and the bridge to the drivers |
+| `src/main` | The main process: window, saved connections, tabs and history, and the bridge to the drivers |
 | `src/preload` | Exposes the API to the UI as `window.api` |
 | `src/renderer` | The UI: React, Tailwind, CodeMirror, TanStack Table |
 | `build` | The icon artwork (`icon.svg`, and `icon-small.svg` for tiny sizes) and the icon files made from it |
