@@ -54,8 +54,8 @@ import { copyText, formatBytes, formatCount, isBinary } from '@/lib/format'
 import { canOrder } from '@/lib/order'
 import {
   blockColumns,
-  blockRows,
   blockSize,
+  blockValues,
   rowLayout,
   selectedBlock,
   shownValue,
@@ -568,17 +568,16 @@ export function ResultsGrid({
 
   /** The selected cells, with the values they show, row by row as they are drawn. */
   const copiedCells = (): CopiedCells => {
-    const columns = block ? blockColumns(block) : []
+    if (!block) return { columns: [], rows: [], unset: false }
     let unset = false
-    const values = (block ? blockRows(block, layout) : []).map((row) =>
-      columns.map((col) => {
-        const value = shown({ row, col })
+    const values = blockValues(block, layout, rows, staged).map((row) =>
+      row.map((value) => {
         if (value !== undefined) return value
         unset = true
         return ''
       }),
     )
-    return { columns: columns.map((col) => result.columns[col]), rows: values, unset }
+    return { columns: blockColumns(block).map((col) => result.columns[col]), rows: values, unset }
   }
 
   /**
