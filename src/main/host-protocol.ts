@@ -10,6 +10,8 @@ import type {
   ExecuteOptions,
   ProgramRef,
   ProgramScript,
+  ExplainOptions,
+  ExplainResult,
   RowCount,
   SaveResult,
   SchemaChange,
@@ -39,6 +41,7 @@ export interface HostMethods {
   setDatabase(sessionId: string, database: string): void
   execute(sessionId: string, sql: string, options: ExecuteOptions): StatementResult
   countRows(sessionId: string, sql: string): RowCount
+  explain(sessionId: string, sql: string, options: ExplainOptions): ExplainResult
   cancel(sessionId: string): void
   tableQuery(sessionId: string, table: TableRef, view?: TableView): string
   changeView(sessionId: string, view: TableView, change: ViewChange): TableView

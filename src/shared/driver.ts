@@ -649,6 +649,13 @@ export interface DriverSession {
    */
   countRows(sql: string): Promise<RowCount>
   /**
+   * How the database would run one statement, as a tree of steps. With
+   * `analyze` it runs the statement as well and measures each step, and only a
+   * statement that just reads is run without `confirmed`. Can be stopped with
+   * `cancel` like any statement. Never rejects for SQL errors; returns an `ErrorResult`.
+   */
+  explain(sql: string, options: ExplainOptions): Promise<ExplainResult>
+  /**
    * Interrupts the statement that is running, if any. The session stays usable,
    * and a statement that starts afterwards is never the one interrupted.
    */
