@@ -159,6 +159,32 @@ export interface AvailableUpdate {
   installable: boolean
 }
 
+/** A kind of file the windows for saving and opening files offer, such as `{ name: 'CSV', extensions: ['csv'] }`. */
+export interface FileKind {
+  name: string
+  /** Without the dot. */
+  extensions: string[]
+}
+
+/** What the window that asks where to save a file shows. */
+export interface SaveFileRequest {
+  /** The window's title, such as `Export rows as CSV`. */
+  title: string
+  /** The name offered for the file, with its extension. */
+  name: string
+  /** The kinds of file it offers to save as, the one meant first. Every file is offered after them. */
+  kinds: FileKind[]
+}
+
+/** A file that was written where the person chose. */
+export interface SavedFile {
+  /** In full, to ask for it to be shown later. */
+  path: string
+  /** Without its folder. */
+  name: string
+  bytes: number
+}
+
 /** The answer to "is there a newer version?". `current` is the version that is running. */
 export type UpdateCheck =
   | { status: 'current'; current: string }
@@ -277,6 +303,16 @@ export interface AppApi {
     /** Empties a connection's history. */
     clear(connectionId: string): Promise<void>
   }
+  /** Files the person chooses. Nothing is read or written anywhere else. */
+  files: {
+    /**
+     * Asks where to save a file, and writes `text` there as UTF-8, whole or not
+     * at all. Null when no place was chosen. Rejects, saying why, when it cannot be written.
+     */
+    saveText(request: SaveFileRequest, text: string): Promise<SavedFile | null>
+    /** Shows a file saved with `saveText` in the system's file manager. */
+    show(path: string): Promise<void>
+  }
 }
 
 /** Every call crosses IPC wrapped in this envelope so errors arrive intact. */
@@ -333,4 +369,6 @@ export const API_CHANNELS = [
   'history:list',
   'history:remove',
   'history:clear',
+  'files:saveText',
+  'files:show',
 ] as const satisfies readonly ApiChannel[]
