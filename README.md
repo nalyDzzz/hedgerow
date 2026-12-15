@@ -83,6 +83,15 @@ be added without touching the UI.
   digit, and a JSON column's document is part of the file instead of a string. The file has the rows that were
   loaded, and before you choose where to save it Hedgerow says what it leaves out: rows past the row limit or
   on other pages, the rest of a binary value longer than was loaded, and changes not saved
+- Import a CSV file: right-click a database in the tree to make a new table from it, or a table to add its
+  rows. The window shows the first rows as they will be read, with the encoding, the delimiter, the quote
+  character, whether the first row names the columns and what stands for NULL guessed from the file, and
+  yours to change. Each column of the file goes to a column of the table, matched by name; for a new table
+  its type is guessed from every value and can be changed, and the `CREATE TABLE` statement is shown. The
+  rows go in, a thousand at a time, inside one transaction: a row the table refuses, or Stop, leaves the
+  table as it was and drops a table made for the import, and the window names the line and the reason. A
+  MyISAM table cannot take rows back, and the window says so first. Hedgerow reads a file whole, up to
+  100 MB
 - The count, sum, average, lowest and highest of the selected cells, in the bar above the grid. Decimals and
   large integers are added up digit by digit, so the sum is exact to the last place. NULLs and values that
   are not numbers are counted apart, and a click on a figure copies it. Only the rows that were loaded are
@@ -271,7 +280,7 @@ The app is [Electron](https://www.electronjs.org) with TypeScript throughout.
 | --- | --- |
 | `src/shared` | Types shared by every process: the driver contract and the API the UI calls |
 | `src/drivers` | One folder per database. Plain Node code, no Electron |
-| `src/main` | The main process: window, saved connections, tabs and history, the files you save, and the bridge to the drivers |
+| `src/main` | The main process: window, saved connections, tabs and history, the files you save and open, and the bridge to the drivers |
 | `src/preload` | Exposes the API to the UI as `window.api` |
 | `src/renderer` | The UI: React, Tailwind, CodeMirror, TanStack Table |
 | `build` | The icon artwork (`icon.svg`, and `icon-small.svg` for tiny sizes) and the icon files made from it |
@@ -295,9 +304,10 @@ A driver also writes every statement the app generates, because each database qu
 own way, and it decides which results can be edited. It reads the statements a person runs before they are
 sent, too, to say which would change every row of a table, to find their parameters and write values in for
 them, and to say which carry a password, which the history leaves out. It opens a session read-only when the
-connection is, and refuses before sending the statements its database would let past that. It commits, rolls back and turns auto-commit off and on when asked, and a save
-made while a transaction is open goes into it without committing it. `src/drivers/mysql/sql.ts` is where
-MySQL's statements for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and
+connection is, and refuses before sending the statements its database would let past that. It commits, rolls
+back and turns auto-commit off and on when asked, and a save made while a transaction is open goes into it
+without committing it. `src/drivers/mysql/sql.ts` is where MySQL's statements for rows are put together,
+including the rows a file adds to a table, and `src/drivers/mysql/ddl.ts` reads a table's definition and
 writes the statements that change one. Plans are the driver's too: `src/drivers/mysql/explain.ts` reads
 MySQL's answer to `EXPLAIN` into the small plan type the UI shows, so the UI never reads a database's own format.
 
