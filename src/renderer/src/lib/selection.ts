@@ -132,3 +132,17 @@ export function shownValue(
   const change = staged?.cells[row]?.[col]
   return change !== undefined && !staged?.deleted[row] ? change : rows[row][col]
 }
+
+/**
+ * The values the cells of a block show, row by row as they are drawn, each row
+ * left to right. A cell of a new row that has not been given a value is undefined.
+ */
+export function blockValues(
+  block: Block,
+  layout: RowLayout,
+  rows: CellValue[][],
+  staged: StagedChanges | undefined,
+): (CellValue | undefined)[][] {
+  const columns = blockColumns(block)
+  return blockRows(block, layout).map((row) => columns.map((col) => shownValue(rows, staged, row, col)))
+}

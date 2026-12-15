@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StagedChanges } from '../store'
-import { blockColumns, blockRows, blockSize, rowLayout, selectedBlock, shownValue } from './selection'
+import { blockColumns, blockRows, blockSize, blockValues, rowLayout, selectedBlock, shownValue } from './selection'
 
 describe('where rows are drawn', () => {
   it('draws the rows of a result in their order, then the new rows', () => {
@@ -133,5 +133,14 @@ describe('the value a cell shows', () => {
   it('is what a new row was given, and nothing where it was given nothing', () => {
     expect(shownValue(rows, staged, 2, 0)).toBe('9')
     expect(shownValue(rows, staged, 2, 1)).toBeUndefined()
+  })
+
+  it('is read row by row for a block, in the order the rows are drawn', () => {
+    // An order made here draws row 1 first, so the block from the second row down is row 0 and the new row.
+    const layout = rowLayout(2, 1, [1, 0])
+    expect(blockValues({ top: 1, bottom: 2, left: 0, right: 1 }, layout, rows, staged)).toEqual([
+      [1, 'changed'],
+      ['9', undefined],
+    ])
   })
 })
