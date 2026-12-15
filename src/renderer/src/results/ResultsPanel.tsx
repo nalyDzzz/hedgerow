@@ -318,9 +318,26 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   /** The rows are drawn in the grid, rather than a note that there are none. */
   const gridShown = rowsResult !== null && (stored > 0 || added.length > 0)
 
+  /**
+   * Adds a row, with the keyboard on the first column shown that the database
+   * does not fill in by itself. The store goes by the result's order, and does
+   * not know which columns are hidden or moved.
+   */
+  const addShownRow = () => {
+    addRow(tab.id)
+    const adding = editing?.adding
+    const added = useStore.getState().tabs.find((each) => each.id === tab.id)?.selected
+    if (!editing || !adding || !added) return
+    const first =
+      drawn.shown.find((col) => editing.editable.includes(col) && !adding.auto.includes(col)) ??
+      drawn.shown.find((col) => editing.editable.includes(col)) ??
+      drawn.colAt(0)
+    if (first !== undefined && first !== added.col) selectCell(tab.id, { row: added.row, col: first })
+  }
+
   const addRowHere = () => {
     gridWanted.current = true
-    addRow(tab.id)
+    addShownRow()
   }
 
   /** Hides, pins or moves columns. The keyboard does not stay on a column that was hidden: it goes to the one drawn in its place. */
@@ -843,7 +860,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               onStage={(cell, value) => stageCell(tab.id, cell, value)}
               onRevert={(cell) => revertCell(tab.id, cell)}
               onDeleteRow={(row, deleted) => setRowDeleted(tab.id, row, deleted)}
-              onAddRow={() => addRow(tab.id)}
+              onAddRow={addShownRow}
               onDuplicateRow={(row) => duplicateRow(tab.id, row)}
               visible={visible}
               emptyNote={
