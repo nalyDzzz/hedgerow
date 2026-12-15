@@ -5,6 +5,7 @@ import type {
   DatabaseInfo,
   ProgramRef,
   ExplainOptions,
+  ResultColumn,
   ExplainedResult,
   ParameterValue,
   RowChange,
@@ -226,6 +227,8 @@ interface NewTabOptions {
   run?: boolean
   /** Opens the tab on this table's rows. */
   table?: TableRef
+  /** With `table`, the filter and the order its rows are shown with. */
+  view?: TableView
 }
 
 /** The statements that would save a result's staged changes, with what they were worked out from. */
@@ -325,6 +328,12 @@ interface State {
   focusConnection(id: string): void
 
   newTab(connectionId: string, options?: NewTabOptions): void
+  /**
+   * Opens a tab on the rows of a table that hold these values, one in each
+   * column, as a filter the driver writes. Rejects, saying why, when the filter
+   * cannot be written, such as for an approximate number.
+   */
+  openRelated(connectionId: string, table: TableRef, match: { column: ResultColumn; value: CellValue }[]): Promise<void>
   /**
    * Opens the tabs kept from the last time the app ran, after any that are open, and
    * shows the one that was showing if none is. They have run nothing, have no session,
@@ -895,7 +904,7 @@ export const useStore = create<State>()((set, get) => {
       title: options.title ?? `Query ${++queryCounter}`,
       database,
       table: options.table ?? null,
-      view: NO_VIEW,
+      view: options.view ?? NO_VIEW,
       sorted: null,
       viewProblem: null,
       sessionId: null,
@@ -1021,14 +1030,14 @@ export const useStore = create<State>()((set, get) => {
   }
 
   /** Opens a tab on a table's rows. The driver writes the statement: it knows how its database quotes a name. */
-  const openTable = async (connectionId: string, table: TableRef) => {
+  const openTable = async (connectionId: string, table: TableRef, view?: TableView) => {
     await get().connect(connectionId)
     // If connecting failed, the sidebar already says why.
     const sessionId = get().live[connectionId]?.sessionId
     if (!sessionId) return
     try {
-      const sql = await api.sessions.tableQuery(sessionId, table)
-      createTab(connectionId, { database: table.database, title: table.table, table, sql, run: true })
+      const sql = await api.sessions.tableQuery(sessionId, table, view)
+      createTab(connectionId, { database: table.database, title: table.table, table, view, sql, run: true })
     } catch (error) {
       // The session behind the tree is gone, so the connection is too.
       patchLive(connectionId, { status: 'failed', error: message(error) })
@@ -1199,8 +1208,20 @@ export const useStore = create<State>()((set, get) => {
     },
 
     newTab(connectionId, options = {}) {
-      if (options.table && options.sql === undefined) void openTable(connectionId, options.table)
+      if (options.table && options.sql === undefined) void openTable(connectionId, options.table, options.view)
       else createTab(connectionId, options)
+    },
+
+    async openRelated(connectionId, table, match) {
+      // Written on the tree's session, which reads a string as a new tab's session will.
+      const view = await onTreeSession(connectionId, async (sessionId) => {
+        let view = NO_VIEW
+        for (const { column, value } of match) {
+          view = await api.sessions.changeView(sessionId, view, { kind: 'filter', column, value, exclude: false })
+        }
+        return view
+      })
+      get().newTab(connectionId, { database: table.database, title: table.table, table, view })
     },
 
     restoreTabs(kept) {
