@@ -188,6 +188,15 @@ describe('guessing a type', () => {
     expect(guessType(['9'.repeat(300)])).toBe('text')
   })
 
+  it('keeps every digit when one row in a column uses an exponent', () => {
+    expect(guessType(['1e3', '9007199254740993'])).toBe('varchar(255)')
+    expect(guessType(['0.12345678901234567890', '2e5'])).toBe('varchar(255)')
+    expect(guessType(['9.007199254740993e15'])).toBe('varchar(255)')
+    expect(guessType(['1e-400'])).toBe('varchar(255)')
+    expect(guessType(['1e400'])).toBe('varchar(255)')
+    expect(guessType(['-2.5e-3', '0', '0.125'])).toBe('double')
+  })
+
   it('takes numbers with a zero in front for text, so a postcode keeps it', () => {
     expect(guessType(['01234', '98765'])).toBe('varchar(255)')
   })
