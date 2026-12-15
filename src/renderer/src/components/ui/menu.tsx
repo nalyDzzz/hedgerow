@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { ContextMenu as ContextMenuPrimitive, DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
 import { cn } from '@/lib/utils'
 
@@ -69,4 +70,28 @@ export function ContextMenuItem({
 
 export function ContextMenuSeparator(props: ComponentProps<typeof ContextMenuPrimitive.Separator>) {
   return <ContextMenuPrimitive.Separator className={separator} {...props} />
+}
+
+export const ContextMenuSub = ContextMenuPrimitive.Sub
+
+/** An item that opens a menu of its own beside it. */
+export function ContextMenuSubTrigger({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof ContextMenuPrimitive.SubTrigger>) {
+  return (
+    <ContextMenuPrimitive.SubTrigger className={cn(item, 'data-[state=open]:bg-muted', className)} {...props}>
+      {children}
+      <ChevronRight className="ml-auto" />
+    </ContextMenuPrimitive.SubTrigger>
+  )
+}
+
+export function ContextMenuSubContent({ className, ...props }: ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
+  return (
+    <ContextMenuPrimitive.Portal>
+      <ContextMenuPrimitive.SubContent className={cn(content, className)} {...props} />
+    </ContextMenuPrimitive.Portal>
+  )
 }

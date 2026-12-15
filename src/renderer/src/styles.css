@@ -383,4 +383,18 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
+
+  /*
+   * A block of selected cells. Each one is tinted, and the cell the keyboard is
+   * on keeps its ring. The row numbers and headers beside the block are tinted
+   * too. Last, so that a selection shows over the marks for unsaved changes.
+   */
+  .grid-row .grid-cell[data-in-range] {
+    background: var(--tint-soft);
+  }
+  .grid-row[data-in-range] .grid-gutter,
+  [role='columnheader'][data-in-range] {
+    color: var(--foreground);
+    background: color-mix(in oklab, var(--tint-soft), var(--card));
+  }
 }
