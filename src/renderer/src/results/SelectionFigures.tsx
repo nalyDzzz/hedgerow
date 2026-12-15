@@ -3,6 +3,7 @@ import { Ellipsis } from 'lucide-react'
 import type { RowsResult } from '@shared/driver'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/menu'
 import { aggregate, type Figures } from '@/lib/aggregate'
+import type { ColumnLayout } from '@/lib/columns'
 import { formatCount } from '@/lib/format'
 import { blockColumns, blockSize, blockValues, type Block, type RowLayout } from '@/lib/selection'
 import { cn } from '@/lib/utils'
@@ -20,12 +21,13 @@ interface Cells {
   result: RowsResult
   staged: StagedChanges | undefined
   layout: RowLayout
+  drawn: ColumnLayout
   block: Block
 }
 
-function figuresOf({ result, staged, layout, block }: Cells): Figures {
-  const columns = blockColumns(block).map((col) => result.columns[col])
-  return aggregate(columns, blockValues(block, layout, result.rows, staged))
+function figuresOf({ result, staged, layout, drawn, block }: Cells): Figures {
+  const columns = blockColumns(block, drawn).map((col) => result.columns[col])
+  return aggregate(columns, blockValues(block, layout, drawn, result.rows, staged))
 }
 
 interface Figure {
@@ -114,6 +116,8 @@ interface SelectionFiguresProps {
   staged: StagedChanges | undefined
   /** Where the rows are drawn, new rows included. */
   layout: RowLayout
+  /** Where the columns are drawn: the hidden ones are not in the block. */
+  drawn: ColumnLayout
   /** The selected cells. */
   block: Block
   /** How many new rows come after the rows of the result. */
@@ -128,12 +132,12 @@ interface SelectionFiguresProps {
  * A click on a figure copies it. Only the rows that were loaded are counted, and
  * where the selection reaches past them the bar says so.
  */
-export function SelectionFigures({ result, staged, layout, block, added, onCopy }: SelectionFiguresProps) {
+export function SelectionFigures({ result, staged, layout, drawn, block, added, onCopy }: SelectionFiguresProps) {
   const { top, bottom, left, right } = block
   // A new one whenever the cells, or what they hold, change: the figures worked out later are kept with it.
   const cells = useMemo<Cells>(
-    () => ({ result, staged, layout, block: { top, bottom, left, right } }),
-    [result, staged, layout, top, bottom, left, right],
+    () => ({ result, staged, layout, drawn, block: { top, bottom, left, right } }),
+    [result, staged, layout, drawn, top, bottom, left, right],
   )
   const atOnce = blockSize(block) <= AT_ONCE
   const quick = useMemo(() => (atOnce ? figuresOf(cells) : null), [atOnce, cells])

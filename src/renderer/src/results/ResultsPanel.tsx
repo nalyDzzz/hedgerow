@@ -4,6 +4,8 @@ import type { SavedFile } from '@shared/api'
 import type { CellValue, ErrorResult, OkResult, RowsResult } from '@shared/driver'
 import { Button } from '@/components/ui/button'
 import { ResizeHandle } from '@/components/ResizeHandle'
+import { arrangementKey, useArrangements } from '@/column-arrangements'
+import { arrangedLayout, columnKeys, fitArrangement, rearrange, type ColumnChange } from '@/lib/columns'
 import { rowsAsText } from '@/lib/extract'
 import { cellText, formatCount, formatDuration, plural } from '@/lib/format'
 import { orderIsExact, orderRows } from '@/lib/order'
@@ -22,6 +24,7 @@ import {
   type StagedChanges,
   type Tab,
 } from '@/store'
+import { ColumnsMenu } from './ColumnsMenu'
 import { FindBar } from './FindBar'
 import { Pager } from './Pager'
 import { PlanView } from './PlanView'
@@ -234,6 +237,10 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     failed: boolean
     file?: SavedFile
   } | null>(null)
+  /** The list of columns is open. */
+  const [columnsOpen, setColumnsOpen] = useState(false)
+  /** Counts the times something out here asked the grid to bring the selected cell into view. */
+  const [revealRequest, setRevealRequest] = useState(0)
 
   const entry = tab.results[tab.activeResult] as ResultEntry | undefined
   const rowsResult = entry?.result.kind === 'rows' ? entry.result : null
@@ -242,6 +249,14 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const added = staged?.added ?? []
   const stored = rowsResult?.rows.length ?? 0
   const offset = rowsResult?.offset ?? 0
+  // The columns the grid shows, in what order, and which are pinned. A table keeps how its columns were
+  // arranged; a query keeps it in its tab for as long as it returns the same columns.
+  const resultColumns = rowsResult?.columns
+  const keys = useMemo(() => columnKeys(resultColumns ?? []), [resultColumns])
+  const arrangeKey = rowsResult && entry ? arrangementKey(tab, entry.id, keys) : null
+  const arrangement = useArrangements((state) => (arrangeKey ? state.byKey[arrangeKey] : undefined))
+  const arranged = useMemo(() => fitArrangement(keys, arrangement), [keys, arrangement])
+  const drawn = useMemo(() => arrangedLayout(keys, arrangement), [keys, arrangement])
   // One page of several. The pager says which, and moves between them.
   const paged = rowsResult !== null && Boolean(rowsResult.pageable) && isPaged({ offset, truncated: rowsResult.truncated })
 
@@ -265,22 +280,28 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   )
   const visible = useMemo(() => {
     if (!rowsResult || !lookedFor) return ordered
-    const contains = (row: CellValue[]) => row.some((value) => cellText(value).toLowerCase().includes(lookedFor))
+    // Only the columns on show are searched, so that a row is not found for a value no one can see.
+    const contains = (row: CellValue[]) =>
+      drawn.shown.some((col) => cellText(row[col]).toLowerCase().includes(lookedFor))
     const { rows } = rowsResult
     // Searched in the order they stand in, so what is found stays in that order.
     return (ordered ?? rows.map((_, index) => index)).filter((index) => contains(rows[index]))
-  }, [rowsResult, lookedFor, ordered])
+  }, [rowsResult, lookedFor, ordered, drawn])
 
   // An order moves rows and hides none.
   const inView = (row: number) => row >= stored || !lookedFor || !visible || visible.includes(row)
   const selected =
-    rowsResult && tab.selected && tab.selected.row < stored + added.length && inView(tab.selected.row)
+    rowsResult &&
+    tab.selected &&
+    tab.selected.row < stored + added.length &&
+    inView(tab.selected.row) &&
+    drawn.positionOf(tab.selected.col) >= 0
       ? tab.selected
       : null
   const selectedNew = selected && selected.row >= stored ? added[selected.row - stored] : undefined
   // The grid draws the rows the same way, from the same search and order.
   const layout = useMemo(() => rowLayout(stored, added.length, visible), [stored, added.length, visible])
-  const block = rowsResult ? selectedBlock(selected, layout, rowsResult.columns.length) : null
+  const block = rowsResult ? selectedBlock(selected, layout, drawn) : null
   /** More than one cell is selected, so the bar says what they come to. */
   const figuresFor = block && blockSize(block) > 1 ? block : null
 
@@ -294,10 +315,34 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const changes = countChanges(staged)
   // Nothing is offered to change through a read-only connection, whatever the result would allow.
   const editing = tab.running || readOnly ? undefined : rowsResult?.editing
+  /** The rows are drawn in the grid, rather than a note that there are none. */
+  const gridShown = rowsResult !== null && (stored > 0 || added.length > 0)
 
   const addRowHere = () => {
     gridWanted.current = true
     addRow(tab.id)
+  }
+
+  /** Hides, pins or moves columns. The keyboard does not stay on a column that was hidden: it goes to the one drawn in its place. */
+  const arrangeColumns = (change: ColumnChange) => {
+    if (!arrangeKey) return
+    const next = rearrange(keys, arrangement, change)
+    useArrangements.getState().arrange(arrangeKey, next)
+    if (!selected) return
+    const after = arrangedLayout(keys, next)
+    if (after.positionOf(selected.col) >= 0) return
+    const at = Math.min(Math.max(drawn.positionOf(selected.col), 0), after.count - 1)
+    selectCell(tab.id, { row: selected.row, col: after.colAt(at) })
+  }
+
+  /** Goes to a column in the grid, in the row the keyboard is in, showing the column first if it is hidden. */
+  const jumpToColumn = (col: number) => {
+    if (drawn.positionOf(col) < 0) arrangeColumns({ kind: 'show', columns: [col], shown: true })
+    setColumnsOpen(false)
+    if (layout.count === 0) return
+    gridWanted.current = true
+    selectCell(tab.id, { row: selected?.row ?? layout.rowAt(0), col })
+    setRevealRequest((count) => count + 1)
   }
 
   // This panel stays as tabs come and go, and a plan must not outlast what it was made for.
@@ -554,6 +599,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             result={rowsResult}
             staged={staged}
             layout={layout}
+            drawn={drawn}
             block={figuresFor}
             added={added.length}
             onCopy={(name, text) => void copyFigure(name, text)}
@@ -643,6 +689,18 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             ))}
           </select>
         </label>
+        {gridShown && rowsResult && (
+          <ColumnsMenu
+            columns={rowsResult.columns}
+            keys={keys}
+            arranged={arranged}
+            drawn={drawn}
+            open={columnsOpen}
+            onOpenChange={setColumnsOpen}
+            onArrange={arrangeColumns}
+            onJump={jumpToColumn}
+          />
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -790,7 +848,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               visible={visible}
               emptyNote={
                 lookedFor && visible?.length === 0
-                  ? `None of the ${plural(stored, 'loaded row')} contains “${find.trim()}”.`
+                  ? `None of the ${plural(stored, 'loaded row')} contains “${find.trim()}”` +
+                    (drawn.count < entry.result.columns.length ? ' in the columns shown.' : '.')
                   : undefined
               }
               startOver={`${entry.views ?? 0}:${lookedFor}:${order ? `${order.column}${order.direction}` : ''}`}
@@ -816,6 +875,10 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               onCopyAs={(format, cells) => void copyAs(format, cells)}
               related={related}
               onRelated={(way, values) => void openRelatedRows(way, values)}
+              columnLayout={drawn}
+              onArrange={arrangeColumns}
+              onManageColumns={() => setColumnsOpen(true)}
+              revealRequest={revealRequest}
             />
           )}
         </div>
