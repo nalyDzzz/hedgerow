@@ -1,0 +1,53 @@
+{
+  "query": "/* select#1 */ select `a`.`email` AS `email`,`b`.`email` AS `email` from `shop`.`customers` `a` join `shop`.`customers` `b` where ((`b`.`full_name` = `a`.`full_name`) and (`b`.`id` <> `a`.`id`))",
+  "inputs": [
+    {
+      "inputs": [
+        {
+          "alias": "b",
+          "operation": "Table scan on b",
+          "table_name": "customers",
+          "access_type": "table",
+          "schema_name": "shop",
+          "used_columns": [
+            "id",
+            "email",
+            "full_name"
+          ],
+          "estimated_rows": 400.0,
+          "estimated_total_cost": 0.01989111363887787
+        },
+        {
+          "alias": "a",
+          "heading": "Hash",
+          "operation": "Table scan on a",
+          "table_name": "customers",
+          "access_type": "table",
+          "schema_name": "shop",
+          "used_columns": [
+            "id",
+            "email",
+            "full_name"
+          ],
+          "estimated_rows": 400.0,
+          "estimated_total_cost": 41.5
+        }
+      ],
+      "join_type": "inner join",
+      "operation": "Inner hash join (<hash>(b.full_name)=<hash>(a.full_name))",
+      "access_type": "join",
+      "estimated_rows": 14400.00057220459,
+      "hash_condition": [
+        "(<hash>(b.full_name)=<hash>(a.full_name))"
+      ],
+      "join_algorithm": "hash",
+      "estimated_total_cost": 16045.8564453125
+    }
+  ],
+  "condition": "((b.id <> a.id) and (b.full_name = a.full_name))",
+  "operation": "Filter: ((b.id <> a.id) and (b.full_name = a.full_name))",
+  "query_type": "select",
+  "access_type": "filter",
+  "estimated_rows": 14400.00057220459,
+  "estimated_total_cost": 16045.8564453125
+}

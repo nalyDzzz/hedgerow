@@ -1,0 +1,62 @@
+{
+  "alias": "c",
+  "query": "/* select#1 */ select `c`.`id` AS `id`,(/* select#2 */ select count(0) from `shop`.`orders` `o` where (`o`.`customer_id` = `c`.`id`)) AS `n` from `shop`.`customers` `c`",
+  "covering": true,
+  "operation": "Covering index scan on c using customers_email",
+  "index_name": "customers_email",
+  "query_type": "select",
+  "table_name": "customers",
+  "access_type": "index",
+  "actual_rows": 400.0,
+  "schema_name": "shop",
+  "actual_loops": 1,
+  "used_columns": [
+    "id"
+  ],
+  "estimated_rows": 400.0,
+  "index_access_type": "index_scan",
+  "actual_last_row_ms": 0.044346,
+  "actual_first_row_ms": 0.025998,
+  "estimated_total_cost": 41.5,
+  "inputs_from_select_list": [
+    {
+      "inputs": [
+        {
+          "alias": "o",
+          "covering": true,
+          "operation": "Covering index lookup on o using orders_customer (customer_id=c.id)",
+          "index_name": "orders_customer",
+          "table_name": "orders",
+          "access_type": "index",
+          "actual_rows": 6.25,
+          "schema_name": "shop",
+          "actual_loops": 400,
+          "used_columns": [
+            "customer_id"
+          ],
+          "estimated_rows": 6.125,
+          "lookup_condition": "customer_id=c.id",
+          "index_access_type": "index_lookup",
+          "actual_last_row_ms": 0.0011769349999999998,
+          "actual_first_row_ms": 0.00081864,
+          "estimated_total_cost": 0.8643759150805271
+        }
+      ],
+      "heading": "Select #2 (subquery in projection; dependent)",
+      "subquery": true,
+      "dependent": true,
+      "functions": [
+        "count(0)"
+      ],
+      "operation": "Aggregate: count(0)",
+      "access_type": "aggregate",
+      "actual_rows": 1.0,
+      "actual_loops": 400,
+      "estimated_rows": 1.0,
+      "subquery_location": "projection",
+      "actual_last_row_ms": 0.00147225,
+      "actual_first_row_ms": 0.0014546799999999999,
+      "estimated_total_cost": 1.476875915080527
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "query": "/* select#1 */ select `a`.`email` AS `email`,`b`.`email` AS `email` from `shop`.`customers` `a` join `shop`.`customers` `b` where ((`b`.`full_name` = `a`.`full_name`) and (`b`.`id` <> `a`.`id`))",
+  "inputs": [
+    {
+      "inputs": [
+        {
+          "alias": "b",
+          "operation": "Table scan on b",
+          "table_name": "customers",
+          "access_type": "table",
+          "actual_rows": 400.0,
+          "schema_name": "shop",
+          "actual_loops": 1,
+          "used_columns": [
+            "id",
+            "email",
+            "full_name"
+          ],
+          "estimated_rows": 400.0,
+          "actual_last_row_ms": 0.055483,
+          "actual_first_row_ms": 0.014907,
+          "estimated_total_cost": 0.01989111363887787
+        },
+        {
+          "alias": "a",
+          "heading": "Hash",
+          "operation": "Table scan on a",
+          "table_name": "customers",
+          "access_type": "table",
+          "actual_rows": 400.0,
+          "schema_name": "shop",
+          "actual_loops": 1,
+          "used_columns": [
+            "id",
+            "email",
+            "full_name"
+          ],
+          "estimated_rows": 400.0,
+          "actual_last_row_ms": 0.067794,
+          "actual_first_row_ms": 0.024386,
+          "estimated_total_cost": 41.5
+        }
+      ],
+      "join_type": "inner join",
+      "operation": "Inner hash join (<hash>(b.full_name)=<hash>(a.full_name))",
+      "access_type": "join",
+      "actual_rows": 2864.0,
+      "actual_loops": 1,
+      "estimated_rows": 14400.00057220459,
+      "hash_condition": [
+        "(<hash>(b.full_name)=<hash>(a.full_name))"
+      ],
+      "join_algorithm": "hash",
+      "actual_last_row_ms": 0.290853,
+      "actual_first_row_ms": 0.12680999999999998,
+      "estimated_total_cost": 16045.8564453125
+    }
+  ],
+  "condition": "((b.id <> a.id) and (b.full_name = a.full_name))",
+  "operation": "Filter: ((b.id <> a.id) and (b.full_name = a.full_name))",
+  "query_type": "select",
+  "access_type": "filter",
+  "actual_rows": 2464.0,
+  "actual_loops": 1,
+  "estimated_rows": 14400.00057220459,
+  "actual_last_row_ms": 0.541698,
+  "actual_first_row_ms": 0.128176,
+  "estimated_total_cost": 16045.8564453125
+}

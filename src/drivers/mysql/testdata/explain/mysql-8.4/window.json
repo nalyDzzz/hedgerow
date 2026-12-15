@@ -1,0 +1,38 @@
+{
+  "query": "/* select#1 */ select `shop`.`orders`.`id` AS `id`,`shop`.`orders`.`total` AS `total`,rank() OVER (PARTITION BY `shop`.`orders`.`status` ORDER BY `shop`.`orders`.`total` desc )  AS `r` from `shop`.`orders`",
+  "inputs": [
+    {
+      "inputs": [
+        {
+          "operation": "Table scan on orders",
+          "table_name": "orders",
+          "access_type": "table",
+          "schema_name": "shop",
+          "used_columns": [
+            "id",
+            "status",
+            "total"
+          ],
+          "estimated_rows": 2450.0,
+          "estimated_total_cost": 252.0
+        }
+      ],
+      "operation": "Sort: orders.`status`, orders.total DESC",
+      "access_type": "sort",
+      "sort_fields": [
+        "orders.`status`",
+        "orders.total DESC"
+      ],
+      "estimated_rows": 2450.0,
+      "estimated_total_cost": 252.0
+    }
+  ],
+  "functions": [
+    "rank() OVER (PARTITION BY orders.`status` ORDER BY orders.total desc ) "
+  ],
+  "operation": "Window aggregate: rank() OVER (PARTITION BY orders.`status` ORDER BY orders.total desc ) ",
+  "query_type": "select",
+  "access_type": "window",
+  "estimated_rows": 2450.0,
+  "estimated_total_cost": 0.0
+}

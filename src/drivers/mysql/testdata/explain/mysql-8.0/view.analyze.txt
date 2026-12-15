@@ -1,0 +1,8 @@
+-> Table scan on customer_totals  (cost=2.5..2.5 rows=0) (actual time=2.8..2.8 rows=0 loops=1)
+    -> Materialize  (cost=0..0 rows=0) (actual time=2.8..2.8 rows=0 loops=1)
+        -> Filter: (coalesce(`sum(o.total)`,0) > 10000)  (actual time=2.79..2.79 rows=0 loops=1)
+            -> Table scan on <temporary>  (actual time=2.73..2.76 rows=400 loops=1)
+                -> Aggregate using temporary table  (actual time=2.73..2.73 rows=400 loops=1)
+                    -> Nested loop left join  (cost=899 rows=2450) (actual time=0.0829..1.77 rows=2500 loops=1)
+                        -> Covering index scan on c using customers_email  (cost=41.5 rows=400) (actual time=0.0273..0.087 rows=400 loops=1)
+                        -> Index lookup on o using orders_customer (customer_id=c.id)  (cost=1.53 rows=6.12) (actual time=0.00346..0.00391 rows=6.25 loops=400)

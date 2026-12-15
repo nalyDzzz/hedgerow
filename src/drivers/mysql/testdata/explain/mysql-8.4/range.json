@@ -1,0 +1,26 @@
+{
+  "query": "/* select#1 */ select `shop`.`orders`.`id` AS `id`,`shop`.`orders`.`customer_id` AS `customer_id`,`shop`.`orders`.`status` AS `status`,`shop`.`orders`.`total` AS `total`,`shop`.`orders`.`shipping` AS `shipping`,`shop`.`orders`.`notes` AS `notes`,`shop`.`orders`.`placed_at` AS `placed_at` from `shop`.`orders` where ((`shop`.`orders`.`placed_at` >= TIMESTAMP'2025-06-01 00:00:00') and (`shop`.`orders`.`placed_at` < TIMESTAMP'2025-06-08 00:00:00'))",
+  "ranges": [
+    "('2025-06-01 00:00:00' <= placed_at < '2025-06-08 00:00:00')"
+  ],
+  "covering": false,
+  "operation": "Index range scan on orders using orders_placed_at over ('2025-06-01 00:00:00' <= placed_at < '2025-06-08 00:00:00'), with index condition: ((orders.placed_at >= TIMESTAMP'2025-06-01 00:00:00') and (orders.placed_at < TIMESTAMP'2025-06-08 00:00:00'))",
+  "index_name": "orders_placed_at",
+  "query_type": "select",
+  "table_name": "orders",
+  "access_type": "index",
+  "schema_name": "shop",
+  "used_columns": [
+    "id",
+    "customer_id",
+    "status",
+    "total",
+    "shipping",
+    "notes",
+    "placed_at"
+  ],
+  "estimated_rows": 59.0,
+  "index_access_type": "index_range_scan",
+  "estimated_total_cost": 26.810000000000002,
+  "pushed_index_condition": "((orders.placed_at >= TIMESTAMP'2025-06-01 00:00:00') and (orders.placed_at < TIMESTAMP'2025-06-08 00:00:00'))"
+}

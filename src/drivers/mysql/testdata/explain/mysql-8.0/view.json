@@ -1,0 +1,103 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "278.12"
+    },
+    "table": {
+      "table_name": "customer_totals",
+      "access_type": "ALL",
+      "rows_examined_per_scan": 2450,
+      "rows_produced_per_join": 2450,
+      "filtered": "100.00",
+      "cost_info": {
+        "read_cost": "33.12",
+        "eval_cost": "245.00",
+        "prefix_cost": "278.12",
+        "data_read_per_join": "1M"
+      },
+      "used_columns": [
+        "id",
+        "email",
+        "orders",
+        "lifetime_value"
+      ],
+      "materialized_from_subquery": {
+        "using_temporary_table": true,
+        "dependent": false,
+        "cacheable": true,
+        "query_block": {
+          "select_id": 2,
+          "cost_info": {
+            "query_cost": "899.00"
+          },
+          "grouping_operation": {
+            "using_temporary_table": true,
+            "using_filesort": false,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "c",
+                  "access_type": "index",
+                  "possible_keys": [
+                    "customers_email"
+                  ],
+                  "key": "customers_email",
+                  "used_key_parts": [
+                    "email"
+                  ],
+                  "key_length": "762",
+                  "rows_examined_per_scan": 400,
+                  "rows_produced_per_join": 400,
+                  "filtered": "100.00",
+                  "using_index": true,
+                  "cost_info": {
+                    "read_cost": "1.50",
+                    "eval_cost": "40.00",
+                    "prefix_cost": "41.50",
+                    "data_read_per_join": "500K"
+                  },
+                  "used_columns": [
+                    "id",
+                    "email"
+                  ]
+                }
+              },
+              {
+                "table": {
+                  "table_name": "o",
+                  "access_type": "ref",
+                  "possible_keys": [
+                    "orders_customer"
+                  ],
+                  "key": "orders_customer",
+                  "used_key_parts": [
+                    "customer_id"
+                  ],
+                  "key_length": "4",
+                  "ref": [
+                    "shop.c.id"
+                  ],
+                  "rows_examined_per_scan": 6,
+                  "rows_produced_per_join": 2450,
+                  "filtered": "100.00",
+                  "cost_info": {
+                    "read_cost": "612.50",
+                    "eval_cost": "245.00",
+                    "prefix_cost": "899.00",
+                    "data_read_per_join": "114K"
+                  },
+                  "used_columns": [
+                    "id",
+                    "customer_id",
+                    "total"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

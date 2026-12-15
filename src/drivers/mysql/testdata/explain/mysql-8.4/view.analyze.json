@@ -1,0 +1,123 @@
+{
+  "query": "/* select#1 */ select `shop`.`customer_totals`.`id` AS `id`,`shop`.`customer_totals`.`email` AS `email`,`shop`.`customer_totals`.`orders` AS `orders`,`shop`.`customer_totals`.`lifetime_value` AS `lifetime_value` from `shop`.`customer_totals`",
+  "inputs": [
+    {
+      "inputs": [
+        {
+          "inputs": [
+            {
+              "inputs": [
+                {
+                  "inputs": [
+                    {
+                      "inputs": [
+                        {
+                          "alias": "c",
+                          "covering": true,
+                          "operation": "Covering index scan on c using customers_email",
+                          "index_name": "customers_email",
+                          "table_name": "customers",
+                          "access_type": "index",
+                          "actual_rows": 400.0,
+                          "schema_name": "shop",
+                          "actual_loops": 1,
+                          "used_columns": [
+                            "id",
+                            "email"
+                          ],
+                          "estimated_rows": 400.0,
+                          "index_access_type": "index_scan",
+                          "actual_last_row_ms": 0.064333,
+                          "actual_first_row_ms": 0.012799000000000001,
+                          "estimated_total_cost": 41.5
+                        },
+                        {
+                          "alias": "o",
+                          "covering": false,
+                          "operation": "Index lookup on o using orders_customer (customer_id=c.id)",
+                          "index_name": "orders_customer",
+                          "table_name": "orders",
+                          "access_type": "index",
+                          "actual_rows": 6.25,
+                          "schema_name": "shop",
+                          "actual_loops": 400,
+                          "used_columns": [
+                            "id",
+                            "customer_id",
+                            "total"
+                          ],
+                          "estimated_rows": 6.125,
+                          "lookup_condition": "customer_id=c.id",
+                          "index_access_type": "index_lookup",
+                          "actual_last_row_ms": 0.0045395725,
+                          "actual_first_row_ms": 0.0041184375,
+                          "estimated_total_cost": 1.5327812499999998
+                        }
+                      ],
+                      "join_type": "left join",
+                      "operation": "Nested loop left join",
+                      "access_type": "join",
+                      "actual_rows": 2500.0,
+                      "actual_loops": 1,
+                      "estimated_rows": 2450.0,
+                      "join_algorithm": "nested_loop",
+                      "actual_last_row_ms": 2.008777,
+                      "actual_first_row_ms": 0.027847,
+                      "estimated_total_cost": 899.0
+                    }
+                  ],
+                  "operation": "Aggregate using temporary table",
+                  "access_type": "temp_table_aggregate",
+                  "actual_rows": 400.0,
+                  "actual_loops": 1,
+                  "actual_last_row_ms": 3.036199,
+                  "actual_first_row_ms": 3.036199
+                }
+              ],
+              "operation": "Table scan on <temporary>",
+              "table_name": "<temporary>",
+              "access_type": "table",
+              "actual_rows": 400.0,
+              "actual_loops": 1,
+              "actual_last_row_ms": 3.076709,
+              "actual_first_row_ms": 3.037616
+            }
+          ],
+          "condition": "(coalesce(`sum(o.total)`,0) > 10000)",
+          "operation": "Filter: (coalesce(`sum(o.total)`,0) > 10000)",
+          "access_type": "filter",
+          "actual_rows": 0.0,
+          "actual_loops": 1,
+          "actual_last_row_ms": 3.103004,
+          "actual_first_row_ms": 3.103004
+        }
+      ],
+      "operation": "Materialize",
+      "access_type": "materialize",
+      "actual_rows": 0.0,
+      "actual_loops": 1,
+      "estimated_rows": 0.0,
+      "actual_last_row_ms": 3.108049,
+      "actual_first_row_ms": 3.108049,
+      "estimated_total_cost": 0.0,
+      "estimated_first_row_cost": 0.0
+    }
+  ],
+  "operation": "Table scan on customer_totals",
+  "query_type": "select",
+  "table_name": "customer_totals",
+  "access_type": "table",
+  "actual_rows": 0.0,
+  "actual_loops": 1,
+  "used_columns": [
+    "id",
+    "email",
+    "orders",
+    "lifetime_value"
+  ],
+  "estimated_rows": 0.0,
+  "actual_last_row_ms": 3.1086460000000002,
+  "actual_first_row_ms": 3.1086460000000002,
+  "estimated_total_cost": 2.5,
+  "estimated_first_row_cost": 2.5
+}

@@ -1,0 +1,65 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "1041.50"
+    },
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "a",
+          "access_type": "ALL",
+          "possible_keys": [
+            "customers_full_name"
+          ],
+          "rows_examined_per_scan": 400,
+          "rows_produced_per_join": 400,
+          "filtered": "100.00",
+          "cost_info": {
+            "read_cost": "1.50",
+            "eval_cost": "40.00",
+            "prefix_cost": "41.50",
+            "data_read_per_join": "500K"
+          },
+          "used_columns": [
+            "id",
+            "email",
+            "full_name"
+          ]
+        }
+      },
+      {
+        "table": {
+          "table_name": "b",
+          "access_type": "ref",
+          "possible_keys": [
+            "customers_full_name"
+          ],
+          "key": "customers_full_name",
+          "used_key_parts": [
+            "full_name"
+          ],
+          "key_length": "482",
+          "ref": [
+            "shop.a.full_name"
+          ],
+          "rows_examined_per_scan": 7,
+          "rows_produced_per_join": 2571,
+          "filtered": "90.00",
+          "index_condition": "(`shop`.`b`.`id` <> `shop`.`a`.`id`)",
+          "cost_info": {
+            "read_cost": "714.29",
+            "eval_cost": "257.14",
+            "prefix_cost": "1041.50",
+            "data_read_per_join": "3M"
+          },
+          "used_columns": [
+            "id",
+            "email",
+            "full_name"
+          ]
+        }
+      }
+    ]
+  }
+}

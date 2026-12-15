@@ -1,0 +1,17 @@
+{
+  "query": "/* select#1 */ select `shop`.`orders`.`customer_id` AS `customer_id` from `shop`.`orders` order by `shop`.`orders`.`customer_id`",
+  "covering": true,
+  "operation": "Covering index scan on orders using orders_customer",
+  "index_name": "orders_customer",
+  "query_type": "select",
+  "table_name": "orders",
+  "access_type": "index",
+  "schema_name": "shop",
+  "used_columns": [
+    "id",
+    "customer_id"
+  ],
+  "estimated_rows": 2450.0,
+  "index_access_type": "index_scan",
+  "estimated_total_cost": 252.0
+}

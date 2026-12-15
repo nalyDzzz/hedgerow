@@ -1,0 +1,18 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "table": {
+      "update": true,
+      "table_name": "orders",
+      "access_type": "index",
+      "key": "PRIMARY",
+      "used_key_parts": [
+        "id"
+      ],
+      "key_length": "8",
+      "rows_examined_per_scan": 2450,
+      "filtered": "100.00",
+      "attached_condition": "(`shop`.`orders`.`status` = 'refunded')"
+    }
+  }
+}

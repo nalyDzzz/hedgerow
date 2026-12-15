@@ -1,0 +1,4 @@
+-> Covering index scan on c using customers_email  (cost=41.5 rows=400) (actual time=0.0294..0.0481 rows=400 loops=1)
+-> Select #2 (subquery in projection; dependent)
+    -> Aggregate: count(0)  (cost=1.48 rows=1) (actual time=0.00154..0.00156 rows=1 loops=400)
+        -> Covering index lookup on o using orders_customer (customer_id=c.id)  (cost=0.864 rows=6.12) (actual time=881e-6..0.00128 rows=6.25 loops=400)
