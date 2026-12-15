@@ -370,23 +370,23 @@ function stringReading(result: StatementResult): Pick<Tab, 'backslashEscapes'> |
 }
 
 /**
- * Puts the statements a run just ran, or tried to, into the history of the tab's connection,
- * each with the database it ran in. `database` is the tab's as the run began.
+ * Puts the statements a run ran, or tried to, into the history of the connection, each
+ * with the database it ran in. `database` is the tab's as the run began.
  */
-function remember(tab: Tab, database: string | null): void {
-  const ran = tab.results.map((entry): RanStatement => {
+function remember(connectionId: string, database: string | null, ran: Pick<ResultEntry, 'sql' | 'result'>[]): void {
+  const statements = ran.map(({ sql, result }): RanStatement => {
     const statement = {
-      connectionId: tab.connectionId,
-      database: database ?? entry.result.database,
-      sql: entry.sql,
-      durationMs: entry.result.durationMs,
-      failed: entry.result.kind === 'error',
+      connectionId,
+      database: database ?? result.database,
+      sql,
+      durationMs: result.durationMs,
+      failed: result.kind === 'error',
     }
     // A USE moves the session, and the statements after it.
-    database = entry.result.database
+    database = result.database ?? database
     return statement
   })
-  if (ran.length > 0) void api.history.record(ran).catch(() => {})
+  if (statements.length > 0) void api.history.record(statements).catch(() => {})
 }
 
 /** How many changes are staged: every edited cell, every row marked to be deleted, and every new row. */
@@ -1005,6 +1005,8 @@ export const useStore = create<State>()((set, get) => {
       patchTab(id, { running: true, cancelRequested: false, results: [], activeResult: 0, selected: null })
 
       let current = statements[0]
+      // What ran, for the history. Kept here and not read from the tab, which may be closed before the run ends.
+      const ran: Pick<ResultEntry, 'sql' | 'result'>[] = []
       try {
         const sessionId = await sessionFor(id)
         if (!sessionId) return
@@ -1016,6 +1018,7 @@ export const useStore = create<State>()((set, get) => {
           const result = await api.sessions.execute(sessionId, sql, { rowLimit: tab.rowLimit })
           // The result says that the connection was lost. The next run opens another.
           if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
+          ran.push({ sql, result })
           patchTab(id, (latest) => ({
             results: [...latest.results, { id: ++resultCounter, sql, result }],
             activeResult: latest.results.length,
@@ -1027,6 +1030,10 @@ export const useStore = create<State>()((set, get) => {
           if (result.kind === 'error' || tabById(id)?.cancelRequested) break
         }
       } catch (error) {
+        ran.push({
+          sql: current,
+          result: { kind: 'error', message: message(error), durationMs: 0, database: null, transaction: false },
+        })
         // The call itself failed, so the session is gone; the next run opens a new one.
         patchTab(id, (latest) => ({
           sessionId: null,
@@ -1056,7 +1063,7 @@ export const useStore = create<State>()((set, get) => {
         void get().loadSchema(after.connectionId, after.database, true)
       }
       // What was typed or edited goes into the history. A table's own statement, as it was opened, does not.
-      if (after && !tab.table) remember(after, tab.database)
+      if (!tab.table) remember(tab.connectionId, tab.database, ran)
     },
 
     async cancel(id) {
