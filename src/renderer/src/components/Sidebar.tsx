@@ -7,6 +7,7 @@ import {
   Eraser,
   Eye,
   FileCode,
+  FileUp,
   KeyRound,
   LoaderCircle,
   Lock,
@@ -265,6 +266,15 @@ function TableNode({
               Rename…
             </ContextMenuItem>
           </Changes>
+          {!view && (
+            <ContextMenuItem
+              disabled={system}
+              onSelect={() => setSchemaDialog({ kind: 'import', connectionId, database, table: table.name })}
+            >
+              <FileUp />
+              Import CSV…
+            </ContextMenuItem>
+          )}
           <ContextMenuSeparator />
           <Changes readOnly={readOnly}>
             {!view && (
@@ -526,6 +536,13 @@ function DatabaseNode({
               New table…
             </ContextMenuItem>
           </Changes>
+          <ContextMenuItem
+            disabled={SYSTEM_DATABASES.has(database)}
+            onSelect={() => setSchemaDialog({ kind: 'import', connectionId, database, table: null })}
+          >
+            <FileUp />
+            Import CSV…
+          </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={() => void loadSchema(connectionId, database, true)}>
             <RefreshCw />
