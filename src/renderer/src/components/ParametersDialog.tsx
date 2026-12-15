@@ -8,14 +8,13 @@ import { Input, Select } from '@/components/ui/input'
 import { CodeView } from '@/editor/CodeView'
 import { focusEditor } from '@/editor/SqlEditor'
 import { plural } from '@/lib/format'
+import { kindOfTyped } from '@/lib/parameters'
 
 const KINDS: { kind: ParameterValue['kind']; label: string; title: string }[] = [
   { kind: 'text', label: 'Text', title: 'Written as a string, in quotes' },
   { kind: 'number', label: 'Number', title: 'Written as a number, without quotes' },
   { kind: 'sql', label: 'SQL', title: 'Written exactly as typed, for a value such as NOW()' },
 ]
-
-const LOOKS_LIKE_A_NUMBER = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i
 
 /** The statements the values make, as the driver wrote them, or why they cannot be written. */
 type Preview =
@@ -94,7 +93,7 @@ function ParametersForm({ question }: { question: ParametersQuestion }) {
       const before = current[name]
       // SQL is never guessed, so it stays SQL until another kind is picked.
       const follow = !picked.has(name) && before.kind !== 'sql'
-      const kind = follow ? (LOOKS_LIKE_A_NUMBER.test(text) ? 'number' : 'text') : before.kind
+      const kind = follow ? kindOfTyped(text) : before.kind
       return { ...current, [name]: { text, kind } }
     })
 
