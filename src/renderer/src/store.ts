@@ -94,6 +94,17 @@ export interface ResultEntry {
   saved?: number
   /** How many rows that save added which the rows read back afterwards do not include. */
   outside?: number
+  /**
+   * True when that save went into the transaction the tab has open: it is not
+   * committed, and stays or goes with that transaction.
+   */
+  uncommitted?: true
+  /**
+   * True when a save into a transaction was shown here, and the transaction
+   * ended without being committed. The rows still show what the save wrote,
+   * which the database no longer holds, until they are read again.
+   */
+  rolledBack?: true
   /** Text looked for in the rows that are loaded. It narrows what the grid shows and is never sent to the database. */
   find?: string
   /**
@@ -144,6 +155,15 @@ export interface Tab {
    */
   transaction: boolean
   /**
+   * False in manual commit mode: what changes data stays in a transaction
+   * until Commit or Rollback, saves from the grid included. Every session the
+   * tab opens is put in this mode first. It follows what the session says, so
+   * a typed `SET autocommit = 0` changes it too. Not kept when the app quits.
+   */
+  autocommit: boolean
+  /** What became of the last Commit, Rollback or change of commit mode, until the tab runs something else. */
+  transactionNote: TransactionNote | null
+  /**
    * How the tab's session reads a backslash in a string, as it last said. Null
    * until the tab has had a session. The editor reads the tab's SQL the same way.
    */
@@ -163,6 +183,13 @@ export interface Tab {
    * offered again the next time. They are kept here and never written into `sql`.
    */
   parameters: Record<string, ParameterValue>
+}
+
+/** Said in a tab's toolbar after Commit, Rollback or a change of commit mode. */
+export interface TransactionNote {
+  text: string
+  /** True when what was asked for did not happen, or it is not known whether it did. */
+  failed: boolean
 }
 
 export interface SortedBy {
@@ -377,6 +404,15 @@ interface State {
    * while its staged changes are still the ones they were worked out from.
    */
   save(id: string, plan: PlannedSave): Promise<SaveResult>
+  /**
+   * Puts a tab in manual commit mode, or back in auto-commit mode. Auto-commit
+   * is not turned on while a transaction is open, since that would commit it,
+   * and a read-only connection is not put in manual mode: nothing it runs
+   * changes data, so nothing is left to commit.
+   */
+  setCommitMode(id: string, manual: boolean): Promise<void>
+  /** Commits or rolls back the transaction a tab's session has open. */
+  endTransaction(id: string, how: 'commit' | 'rollback'): Promise<void>
   /** Answers the question in `discardPrompt`. */
   answerDiscard(discard: boolean): void
 
@@ -453,6 +489,28 @@ export function reconnects(before: SavedConnection, input: ConnectionInput): boo
     before.ca !== (input.ca ?? '') ||
     before.readOnly !== (input.readOnly ?? before.readOnly)
   )
+}
+
+/** What a result says about whether its session commits each statement by itself, as the tab keeps it. */
+function commitMode(result: Pick<StatementResult, 'autocommit'>): Pick<Tab, 'autocommit'> | Record<string, never> {
+  return result.autocommit === undefined ? {} : { autocommit: result.autocommit }
+}
+
+/**
+ * A tab as it is once its session has no transaction open any more. Saves that
+ * went into the one it had, and were not committed, went with it. Commit takes
+ * the mark off them as it commits, so whatever else ended it rolled them back.
+ */
+function afterTransaction(tab: Tab): Tab {
+  if (tab.transaction || !tab.results.some((entry) => entry.uncommitted)) return tab
+  return {
+    ...tab,
+    results: tab.results.map((entry) =>
+      entry.uncommitted
+        ? { ...entry, uncommitted: undefined, saved: undefined, outside: undefined, rolledBack: true }
+        : entry,
+    ),
+  }
 }
 
 /** What a result says about how its session reads a backslash, as the tab keeps it. Nothing when it does not say. */
@@ -583,7 +641,7 @@ export const useStore = create<State>()((set, get) => {
   const patchTab = (id: string, patch: Partial<Tab> | ((tab: Tab) => Partial<Tab>)) =>
     set((state) => ({
       tabs: state.tabs.map((tab) =>
-        tab.id === id ? { ...tab, ...(typeof patch === 'function' ? patch(tab) : patch) } : tab,
+        tab.id === id ? afterTransaction({ ...tab, ...(typeof patch === 'function' ? patch(tab) : patch) }) : tab,
       ),
     }))
 
@@ -684,6 +742,20 @@ export const useStore = create<State>()((set, get) => {
     if (stale()) {
       void api.sessions.close(info.sessionId)
       return null
+    }
+    // A tab in manual commit mode keeps it on every session it opens. A session that cannot be put in it is
+    // not used: what the tab runs would be committed as it runs.
+    if (tabById(id)?.autocommit === false) {
+      const manual = await api.sessions
+        .transaction(info.sessionId, 'manual')
+        .catch((error: unknown) => ({ kind: 'error' as const, message: message(error) }))
+      if (manual.kind === 'error' || !tabById(id)) {
+        void api.sessions.close(info.sessionId).catch(() => {})
+        if (manual.kind !== 'error') return null
+        throw new Error(
+          `This tab is in manual commit mode, and the session it opened could not be put in it, so it was not used. ${manual.message}`,
+        )
+      }
     }
     patchTab(id, { sessionId: info.sessionId, database: info.database, backslashEscapes: info.backslashEscapes })
     return info.sessionId
@@ -822,6 +894,8 @@ export const useStore = create<State>()((set, get) => {
       viewProblem: null,
       sessionId: null,
       transaction: false,
+      autocommit: true,
+      transactionNote: null,
       backslashEscapes: null,
       sql: options.sql ?? '',
       running: false,
@@ -867,6 +941,7 @@ export const useStore = create<State>()((set, get) => {
         database: result.database,
         transaction: result.transaction,
         ...stringReading(result),
+        ...commitMode(result),
       }))
 
     patchTab(id, { running: true, cancelRequested: false, selected: null })
@@ -1034,7 +1109,7 @@ export const useStore = create<State>()((set, get) => {
         return {
           live: rest,
           tabs: state.tabs.map((tab) =>
-            tab.connectionId === id ? { ...tab, sessionId: null, transaction: false } : tab,
+            tab.connectionId === id ? afterTransaction({ ...tab, sessionId: null, transaction: false }) : tab,
           ),
         }
       })
@@ -1215,7 +1290,14 @@ export const useStore = create<State>()((set, get) => {
       }
       // Running replaces the results, and unsaved changes to them would go too.
       if (askBeforeDiscarding(tab, 'run', () => void get().run(id, statements))) return
-      patchTab(id, { running: true, cancelRequested: false, results: [], activeResult: 0, selected: null })
+      patchTab(id, {
+        running: true,
+        cancelRequested: false,
+        results: [],
+        activeResult: 0,
+        selected: null,
+        transactionNote: null,
+      })
 
       let current = 0
       // Where the next statement runs, for the history. A USE moves it.
@@ -1241,7 +1323,7 @@ export const useStore = create<State>()((set, get) => {
             activeResult: latest.results.length,
             database: result.database,
             // A session that was let go has nothing open any more, whatever its last answer said.
-            ...(latest.sessionId === sessionId ? { transaction: result.transaction } : {}),
+            ...(latest.sessionId === sessionId ? { transaction: result.transaction, ...commitMode(result) } : {}),
             ...stringReading(result),
           }))
           if (result.kind === 'error' || (tabById(id)?.cancelRequested ?? true)) break
@@ -1323,6 +1405,7 @@ export const useStore = create<State>()((set, get) => {
             // Not the database: a query cannot change it, and the session was put back where it was.
             transaction: result.transaction,
             ...stringReading(result),
+            ...commitMode(result),
           }))
 
         patchTab(id, { running: true, cancelRequested: false, selected: null })
@@ -1647,18 +1730,38 @@ export const useStore = create<State>()((set, get) => {
           results: latest.results.map((item) => (item.id === entry.id ? { ...item, ...patch } : item)),
         }))
 
-      patchTab(id, { running: true, cancelRequested: false })
+      patchTab(id, { running: true, cancelRequested: false, transactionNote: null })
       try {
         const sessionId = await sessionFor(id)
         if (!sessionId) return { ok: false, message: 'This tab was closed.', durationMs: 0 }
         const outcome = await api.sessions.applyEdits(sessionId, statements)
         if (!outcome.ok) {
           if (outcome.connectionLost) forgetSession(id, sessionId)
+          // A failure can take the transaction the save ran inside with it, as a deadlock does.
+          const { transaction } = outcome
+          if (transaction !== undefined) {
+            patchTab(id, (latest) => (latest.sessionId === sessionId ? { transaction } : {}))
+          }
           return outcome
         }
 
-        // The changes are in the database now, whatever happens to the reload below.
-        replaceEntry({ staged: undefined, saved: countChanges(entry.staged), outside: undefined })
+        // The changes are in the database now, whatever happens to the reload below. Saved into the
+        // transaction the tab has open, they are not committed, and stay or go with it.
+        patchTab(id, (latest) => ({
+          results: latest.results.map((item) =>
+            item.id === entry.id
+              ? {
+                  ...item,
+                  staged: undefined,
+                  saved: countChanges(entry.staged),
+                  outside: undefined,
+                  uncommitted: outcome.uncommitted ? true : undefined,
+                  rolledBack: undefined,
+                }
+              : item,
+          ),
+          ...(outcome.uncommitted && latest.sessionId === sessionId ? { transaction: true } : {}),
+        }))
         // Read the rows again instead of trusting what was typed: the stored value is what
         // the server made of it, and a trigger or a default may have changed more.
         // The same page again.
@@ -1676,7 +1779,7 @@ export const useStore = create<State>()((set, get) => {
         replaceEntry({ result, outside: outside || undefined, total: seenTotal(result), countProblem: undefined })
         // Not the database: the rows are read by a query, which cannot change it, and the session was put back where it was.
         patchTab(id, (latest) => ({
-          ...(latest.sessionId === sessionId ? { transaction: result.transaction } : {}),
+          ...(latest.sessionId === sessionId ? { transaction: result.transaction, ...commitMode(result) } : {}),
           ...stringReading(result),
         }))
         return outcome
@@ -1691,6 +1794,109 @@ export const useStore = create<State>()((set, get) => {
           result: { kind: 'error', message: message(error), durationMs: 0, database: tab.database, transaction: false },
         })
         return { ok: true, durationMs: 0 }
+      } finally {
+        patchTab(id, { running: false, cancelRequested: false })
+      }
+    },
+
+    async setCommitMode(id, manual) {
+      const tab = tabById(id)
+      if (!tab || tab.running || tab.autocommit === !manual) return
+      if (manual && readOnlyTab(id)) return
+      // Turning auto-commit on would commit what is open. The driver refuses it too, in case this is not current.
+      if (!manual && tab.transaction) return
+      // A tab without a session opens its next one in the mode asked for.
+      if (!tab.sessionId) return patchTab(id, { autocommit: !manual, transactionNote: null })
+      const { sessionId } = tab
+      patchTab(id, { running: true, cancelRequested: false, transactionNote: null })
+      try {
+        const result = await api.sessions.transaction(sessionId, manual ? 'manual' : 'autocommit')
+        if (result.kind === 'error' && result.connectionLost) {
+          // The next session opens in the mode asked for, and what was open is gone with this one.
+          forgetSession(id, sessionId)
+          patchTab(id, { autocommit: !manual, transactionNote: { text: CONNECTION_LOST, failed: true } })
+          return
+        }
+        patchTab(id, (latest) =>
+          latest.sessionId === sessionId
+            ? {
+                transaction: result.transaction,
+                autocommit: result.autocommit ?? (result.kind === 'error' ? latest.autocommit : !manual),
+                transactionNote: result.kind === 'error' ? { text: result.message, failed: true } : null,
+              }
+            : {},
+        )
+      } catch {
+        // The call itself failed, so the session is gone. The next one opens in the mode asked for.
+        patchTab(id, { sessionId: null, transaction: false, autocommit: !manual })
+      } finally {
+        patchTab(id, { running: false, cancelRequested: false })
+      }
+    },
+
+    async endTransaction(id, how) {
+      const tab = tabById(id)
+      if (!tab?.sessionId || tab.running || !tab.transaction) return
+      const { sessionId } = tab
+      const done = how === 'commit' ? 'Committed' : 'Rolled back'
+      const failed = how === 'commit' ? 'The commit failed.' : 'The rollback failed.'
+      /** The tab's results with the saves that went into the transaction no longer waiting on it. */
+      const settled = (results: ResultEntry[], kept: boolean) =>
+        results.map((entry) =>
+          entry.uncommitted ? { ...entry, uncommitted: undefined, ...(kept ? {} : { saved: undefined }) } : entry,
+        )
+      patchTab(id, { running: true, cancelRequested: false, transactionNote: null })
+      try {
+        const result = await api.sessions.transaction(sessionId, how)
+        if (result.kind === 'error' && result.connectionLost) {
+          // A commit the server never answered may or may not have been made. A rollback was: the server
+          // rolls back what a connection leaves open when it ends. Said of the saves before the session
+          // is let go, which would take them for rolled back.
+          const unknown = how === 'commit'
+          if (unknown) patchTab(id, (latest) => ({ results: settled(latest.results, false) }))
+          forgetSession(id, sessionId)
+          patchTab(id, {
+            transactionNote: {
+              text: unknown
+                ? `${CONNECTION_LOST} It is not known whether the commit was made. Run a statement to see what the tables hold now.`
+                : `${CONNECTION_LOST} The server rolls back what a connection leaves open.`,
+              failed: true,
+            },
+          })
+          return
+        }
+        if (result.kind === 'error') {
+          patchTab(id, (latest) =>
+            latest.sessionId === sessionId
+              ? {
+                  transaction: result.transaction,
+                  ...commitMode(result),
+                  transactionNote: { text: `${failed} ${result.message}`, failed: true },
+                }
+              : {},
+          )
+          return
+        }
+        patchTab(id, (latest) =>
+          latest.sessionId === sessionId
+            ? {
+                // Committed, the saves stay. Rolled back, they went, and `afterTransaction` marks them so.
+                ...(how === 'commit' ? { results: settled(latest.results, true) } : {}),
+                transaction: result.transaction,
+                ...commitMode(result),
+                transactionNote: { text: done, failed: false },
+              }
+            : {},
+        )
+      } catch (error) {
+        // The call itself failed, so the session is gone; the next run opens a new one. Whether a commit
+        // was made then is not known.
+        patchTab(id, (latest) => ({
+          ...(how === 'commit' ? { results: settled(latest.results, false) } : {}),
+          sessionId: null,
+          transaction: false,
+          transactionNote: { text: `${failed} ${message(error)}`, failed: true },
+        }))
       } finally {
         patchTab(id, { running: false, cancelRequested: false })
       }
