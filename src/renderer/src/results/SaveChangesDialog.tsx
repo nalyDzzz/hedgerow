@@ -15,6 +15,11 @@ interface SaveChangesDialogProps {
   /** Name of the connection the statements will run on. */
   connection: string
   changes: number
+  /**
+   * True when the statements go into the transaction the tab has open, or
+   * opens because it is in manual commit mode. They are not committed then.
+   */
+  intoTransaction?: boolean
   /** Runs the statements. Resolves with a failure when nothing was saved. */
   onSave(statements: string[]): Promise<SaveResult>
   /** Interrupts a save that is running, for one that waits on a lock held elsewhere. */
@@ -31,6 +36,7 @@ export function SaveChangesDialog({
   table,
   connection,
   changes,
+  intoTransaction,
   onSave,
   onStop,
   onClose,
@@ -84,8 +90,13 @@ export function SaveChangesDialog({
             <DialogDescription className="mt-1.5">
               {statements.length === 1 ? 'This statement runs' : `These ${statements.length} statements run`} on{' '}
               <span className="font-medium text-foreground">{connection}</span>, in{' '}
-              <span className="font-mono text-[11.5px]">{table.database}</span>, as one transaction. If any of them
-              fails, or changes anything other than exactly one row, none of them takes effect.
+              <span className="font-mono text-[11.5px]">{table.database}</span>
+              {intoTransaction
+                ? ", inside this tab's transaction, and nothing is committed: Commit keeps the changes and Rollback " +
+                  'takes them back. If any of them fails, or changes anything other than exactly one row, none of ' +
+                  'them takes effect, and what the transaction changed before stays.'
+                : ', as one transaction. If any of them fails, or changes anything other than exactly one row, none ' +
+                  'of them takes effect.'}
             </DialogDescription>
 
             <div className="mt-3 max-h-[min(320px,45vh)] min-h-[58px] overflow-auto rounded-md border border-border">

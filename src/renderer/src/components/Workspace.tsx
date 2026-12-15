@@ -1,5 +1,21 @@
 import { useState } from 'react'
-import { ChevronDown, Database, History, ListTree, LoaderCircle, Lock, Play, Plus, Square, Timer, X } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  Database,
+  History,
+  ListTree,
+  LoaderCircle,
+  Lock,
+  Play,
+  Plus,
+  Square,
+  Timer,
+  Undo2,
+  X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -20,7 +36,7 @@ import { HISTORY_SHORTCUT, useHistory } from './HistoryDialog'
 import { tintStyle } from '@/lib/hues'
 import { MOD, cn } from '@/lib/utils'
 import { ResultsPanel } from '@/results/ResultsPanel'
-import { SYSTEM_DATABASES, countChanges, useStore, type Tab } from '@/store'
+import { SYSTEM_DATABASES, countChanges, useReadOnly, useStore, type Tab } from '@/store'
 import { AnalyzeDialog } from './AnalyzeDialog'
 import { ResizeHandle } from './ResizeHandle'
 
@@ -195,8 +211,110 @@ function ExplainButton({ tab }: { tab: Tab }) {
   )
 }
 
+/** Said where the commit mode would be chosen, on a connection that is read-only. */
+const NOTHING_TO_COMMIT = 'This connection is read-only: nothing it runs changes data, so nothing is left to commit or roll back.'
+
+/** Auto-commit or manual commit, for the tab. */
+function CommitModePicker({ tab, readOnly }: { tab: Tab; readOnly: boolean }) {
+  const { setCommitMode } = useStore.getState()
+  const manual = !tab.autocommit
+  // Turning auto-commit on would commit what is open, and nothing is committed without being asked.
+  const blocked = manual && tab.transaction
+  const modes = [
+    {
+      manual: false,
+      label: 'Auto-commit',
+      said: blocked
+        ? 'Commit or roll back the open transaction first: turning this on would commit it.'
+        : 'Each statement is committed as soon as it runs.',
+      disabled: blocked,
+    },
+    {
+      manual: true,
+      label: 'Manual commit',
+      said: 'What changes data, saves from the grid included, stays in a transaction until you commit or roll it back.',
+      disabled: false,
+    },
+  ]
+  const trigger = (
+    <Button
+      variant="ghost"
+      disabled={tab.running || readOnly}
+      title={readOnly ? undefined : 'How the statements in this tab are committed'}
+      className={cn(manual && 'text-foreground')}
+    >
+      {manual ? 'Manual commit' : 'Auto-commit'}
+      <ChevronDown className="text-faint" />
+    </Button>
+  )
+  // A disabled button shows no tooltip, so the reason goes on what holds it.
+  if (readOnly) return <span title={NOTHING_TO_COMMIT}>{trigger}</span>
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className="w-[300px]"
+        onCloseAutoFocus={(event) => (event.preventDefault(), focusEditor())}
+      >
+        {modes.map((mode) => (
+          <DropdownMenuItem
+            key={mode.label}
+            className="h-auto items-start py-1.5"
+            disabled={mode.disabled}
+            onSelect={() => void setCommitMode(tab.id, mode.manual)}
+          >
+            <Check className={cn('mt-0.5', mode.manual !== manual && 'invisible')} />
+            <span>
+              {mode.label}
+              <span className="block text-[11.5px] text-muted-foreground">{mode.said}</span>
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** Commit and Rollback, while the tab is in manual commit mode or has a transaction open, and what came of the last. */
+function TransactionButtons({ tab }: { tab: Tab }) {
+  const { endTransaction } = useStore.getState()
+  const why = tab.running
+    ? 'Wait for what is running to finish.'
+    : tab.transaction
+      ? undefined
+      : 'No transaction is open, so there is nothing to commit or roll back.'
+  return (
+    <span className="flex shrink-0 items-center gap-1" title={why}>
+      <Button
+        variant="outline"
+        disabled={why !== undefined}
+        title="Keep what the open transaction changed"
+        onClick={() => (void endTransaction(tab.id, 'commit'), focusEditor())}
+      >
+        <Check />
+        Commit
+      </Button>
+      <Button
+        variant="outline"
+        disabled={why !== undefined}
+        title="Take back what the open transaction changed"
+        onClick={() => (void endTransaction(tab.id, 'rollback'), focusEditor())}
+      >
+        <Undo2 />
+        Rollback
+      </Button>
+    </span>
+  )
+}
+
 function Toolbar({ tab }: { tab: Tab }) {
   const { cancel } = useStore.getState()
+  const readOnly = useReadOnly(tab.connectionId)
+  const manual = !tab.autocommit
+  // On a read-only connection nothing is left to commit, so there is nothing to offer.
+  const buttons = !readOnly && (manual || tab.transaction)
+  const note = tab.transactionNote
   return (
     <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border bg-background px-2">
       {tab.running ? (
@@ -225,13 +343,33 @@ function Toolbar({ tab }: { tab: Tab }) {
       <ExplainButton tab={tab} />
       <div className="mx-1 h-4 w-px bg-border" />
       <DatabasePicker tab={tab} />
+      <CommitModePicker tab={tab} readOnly={readOnly} />
       {tab.transaction && (
         <span
           role="status"
           className="ml-1 shrink-0 rounded-sm border border-border-strong px-1.5 py-0.5 text-[11.5px] font-medium text-foreground"
-          title="This tab has a transaction open. COMMIT keeps what it changed and ROLLBACK takes it back. Closing the tab, disconnecting or quitting rolls it back."
+          title={
+            `This tab has a transaction open. ${buttons ? 'Commit' : 'COMMIT'} keeps what it changed and ` +
+            `${buttons ? 'Rollback' : 'ROLLBACK'} takes it back. ` +
+            (manual
+              ? "In manual commit mode, reading a table opens one too, and a change to that table's structure " +
+                'from elsewhere waits until it ends. '
+              : '') +
+            'Closing the tab, disconnecting or quitting rolls it back.'
+          }
         >
           Transaction open
+        </span>
+      )}
+      {buttons && <TransactionButtons tab={tab} />}
+      {note && (note.failed || !tab.transaction) && (
+        <span
+          role="status"
+          className={cn('flex min-w-0 items-center gap-1 text-[12px]', note.failed ? 'text-destructive' : 'text-muted-foreground')}
+          title={note.text}
+        >
+          {note.failed ? <CircleAlert className="size-3.5 shrink-0" /> : <CircleCheck className="size-3.5 shrink-0 text-tint" />}
+          <span className="truncate">{note.text}</span>
         </span>
       )}
       <div className="flex-1" />

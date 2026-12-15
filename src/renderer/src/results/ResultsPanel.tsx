@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, LoaderCircle, Lock, PanelRight, Pencil, Plus, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, LoaderCircle, Lock, PanelRight, Pencil, Plus, Undo2, X } from 'lucide-react'
 import type { CellValue, ErrorResult, OkResult, RowsResult } from '@shared/driver'
 import { Button } from '@/components/ui/button'
 import { ResizeHandle } from '@/components/ResizeHandle'
@@ -103,20 +103,49 @@ function EditingNote({
   result,
   saved,
   outside,
+  uncommitted,
+  rolledBack,
   readOnly,
 }: {
   result: RowsResult
   saved?: number
   outside?: number
+  /** True when the save went into the tab's open transaction, which is not committed yet. */
+  uncommitted?: boolean
+  /** True when a save shown here went into a transaction that was then rolled back. */
+  rolledBack?: boolean
   /** True when the connection is read-only, which goes for every result on it. */
   readOnly?: boolean
 }) {
+  if (rolledBack) {
+    return (
+      <span
+        className="flex min-w-0 items-center gap-1 text-muted-foreground"
+        role="status"
+        title={
+          'What was saved here went into a transaction that ended without being committed, so the database ' +
+          'no longer holds it. The rows still show it until the statement runs again.'
+        }
+      >
+        <Undo2 className="size-3.5 shrink-0" />
+        <span className="truncate">Rolled back. Run again to see the rows as they are</span>
+      </span>
+    )
+  }
   if (saved) {
     return (
       <span className="flex min-w-0 items-center gap-1 text-muted-foreground" role="status">
         <CircleCheck className="size-3.5 shrink-0 text-tint" />
-        <span className="shrink-0">
+        <span
+          className="shrink-0"
+          title={
+            uncommitted
+              ? 'The changes went into the transaction this tab has open. Commit keeps them and Rollback takes them back.'
+              : undefined
+          }
+        >
           Saved {plural(saved, 'change')}
+          {uncommitted ? ', not committed' : ''}
           {outside ? '.' : ''}
         </span>
         {outside ? (
@@ -358,7 +387,11 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const editInPanel = panelEdit !== null && panelEdit.cell === selectedKey
   // A save that emptied the result, or added a row it does not return, still has to say it happened.
   const showNote =
-    rowsResult !== null && (stored > 0 || Boolean(entry?.saved)) && !tab.running && changes === 0
+    rowsResult !== null &&
+    (stored > 0 || Boolean(entry?.saved)) &&
+    !tab.running &&
+    // Unsaved changes say enough, except that the rows under them were rolled back.
+    (changes === 0 || Boolean(entry?.rolledBack))
   const selectedChange = selected ? staged?.cells[selected.row]?.[selected.col] : undefined
   const selectedDeleted = selected ? Boolean(staged?.deleted[selected.row]) : false
   const selectedChanged = selectedChange !== undefined && !selectedDeleted
@@ -465,7 +498,14 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
           />
         )}
         {showNote && (
-          <EditingNote result={rowsResult} saved={entry?.saved} outside={entry?.outside} readOnly={readOnly} />
+          <EditingNote
+            result={rowsResult}
+            saved={entry?.saved}
+            outside={entry?.outside}
+            uncommitted={entry?.uncommitted}
+            rolledBack={entry?.rolledBack}
+            readOnly={readOnly}
+          />
         )}
         {changes > 0 && (
           <div className="flex shrink-0 items-center gap-1.5">
@@ -753,6 +793,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
           table={rowsResult.editing.table}
           connection={connectionName}
           changes={changes}
+          intoTransaction={tab.transaction || !tab.autocommit}
           onSave={(statements) => save(tab.id, { entryId: reviewing.entryId, staged: reviewing.staged, statements })}
           onStop={() => void cancel(tab.id)}
           onClose={() => setPlan(null)}
