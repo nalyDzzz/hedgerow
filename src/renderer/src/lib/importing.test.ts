@@ -160,4 +160,52 @@ describe('an import', () => {
     const { api } = fakeApi({ importRows: () => ({ ok: false, message: 'Duplicate', notUndone: 'Some stay.' }) })
     expect(await new ImportRun(api, job()).run()).toEqual({ ok: false, stopped: false, message: 'Duplicate', notUndone: 'Some stay.' })
   })
+
+  it('says the rows of earlier batches stay in such a table when it is stopped', async () => {
+    let run: ImportRun | null = null
+    const { api } = fakeApi({
+      importRows: (request, call) => {
+        if (call === 1) void run!.stop()
+        return { ok: true, inserted: request.rows.length, kept: true }
+      },
+    })
+    const rows = Array.from({ length: IMPORT_BATCH * 3 }, (_, at) => [String(at), 'x'])
+    run = new ImportRun(api, job({ rows, lines: rows.map((_, at) => at) }))
+    expect(await run.run()).toEqual({
+      ok: false,
+      stopped: true,
+      message: '',
+      notUndone: 'The table cannot take rows back, so the 2,000 rows added before the import was stopped stay in it.',
+    })
+  })
+
+  it('says the rows of earlier batches stay in such a table, besides what the last batch left', async () => {
+    const { api } = fakeApi({
+      importRows: (request, call) =>
+        call === 0
+          ? { ok: true, inserted: request.rows.length, kept: true }
+          : { ok: false, message: 'Duplicate', notUndone: 'Some of these stay.' },
+    })
+    const rows = Array.from({ length: IMPORT_BATCH + 3 }, (_, at) => [String(at), 'x'])
+    expect(await new ImportRun(api, job({ rows, lines: rows.map((_, at) => at) })).run()).toEqual({
+      ok: false,
+      stopped: false,
+      message: 'Duplicate',
+      notUndone:
+        'The table cannot take rows back, so the 1,000 rows added before the import failed stay in it, and some of the rows after them may too.',
+    })
+  })
+
+  it('says nothing stays once the new table it made is dropped', async () => {
+    const { api, calls } = fakeApi({
+      importRows: (request, call) =>
+        call === 0
+          ? { ok: true, inserted: request.rows.length, kept: true }
+          : { ok: false, message: 'Duplicate', notUndone: 'Some of these stay.' },
+    })
+    const rows = Array.from({ length: IMPORT_BATCH + 3 }, (_, at) => [String(at), 'x'])
+    const result = await new ImportRun(api, job({ create: ['CREATE TABLE x'], rows, lines: rows.map((_, at) => at) })).run()
+    expect(result).toEqual({ ok: false, stopped: false, message: 'Duplicate' })
+    expect(calls).toContain('DROP TABLE `shop`.`people`')
+  })
 })

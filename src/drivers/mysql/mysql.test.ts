@@ -2507,5 +2507,26 @@ describe.skipIf(!port)('mysql driver', () => {
       await importer.execute('ROLLBACK', options)
       expect(rows(await session.execute('SELECT n FROM kept_keys ORDER BY n', options)).rows).toEqual([[1], [2]])
     })
+
+    it('says which rows stay in a table that cannot take them back, when they went in and when it was stopped', async () => {
+      await session.execute('CREATE TABLE slow_kept (n INT PRIMARY KEY, v INT) ENGINE = MyISAM', options)
+      await session.execute('CREATE TRIGGER slow_kept_each BEFORE INSERT ON slow_kept FOR EACH ROW SET NEW.v = SLEEP(0.2)', options)
+      const table = { database: DB, table: 'slow_kept' }
+      await begin()
+      // Rows that went in stay, whatever comes after.
+      expect(await importer.importRows({ table, columns: ['n'], rows: [['100']] })).toEqual({ ok: true, inserted: 1, kept: true })
+      const pending = importer.importRows({ table, columns: ['n'], rows: Array.from({ length: 40 }, (_, n) => [String(n)]) })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await importer.cancel()
+      expect(await pending).toEqual({
+        ok: false,
+        message: 'The import was stopped.',
+        code: 'ER_QUERY_INTERRUPTED',
+        notUndone: 'The table cannot take rows back, so whatever this import added before it was stopped stays in it.',
+      })
+      await importer.execute('ROLLBACK', options)
+      const [[count]] = rows(await session.execute('SELECT COUNT(*) FROM slow_kept', options)).rows
+      expect(count).toBeGreaterThan(1)
+    })
   })
 })

@@ -1352,6 +1352,7 @@ class MysqlSession implements DriverSession {
     if (request.rows.length === 0) return { ok: true, inserted: 0 }
     // Worked out first, so that rows which cannot be written fail before anything runs.
     const columns = await this.importColumns(request.table, request.columns)
+    const keeps = await this.keepsRows(request.table)
     const mode = await this.sqlMode()
     const statements = importStatements(request.table, columns, request.rows, mode)
     this.assertOpen()
@@ -1428,7 +1429,7 @@ class MysqlSession implements DriverSession {
       await this.settle()
       this.stopIfAsked()
       await runCommand(this.connection, `RELEASE SAVEPOINT ${IMPORT_SAVEPOINT}`)
-      return { ok: true, inserted }
+      return { ok: true, inserted, ...(keeps ? { kept: true } : {}) }
     } catch (error) {
       this.running = false
       const failure = error as MysqlError
@@ -1440,21 +1441,45 @@ class MysqlSession implements DriverSession {
           message: failure.sqlMessage || failure.message || 'The connection failed.',
           code: failure.code,
           connectionLost: true,
+          ...(keeps
+            ? {
+                notUndone:
+                  'The connection failed, and the table cannot take rows back, so whatever this import added before then stays in it.',
+              }
+            : {}),
         }
       }
       await this.settle().catch(() => {})
       if (!marked) throw error instanceof DriverError ? error : describeError(failure, this.params)
       // A deadlock ends the whole transaction, and the savepoint with it. Then nothing is left to take back.
-      await runCommand(this.connection, `ROLLBACK TO SAVEPOINT ${IMPORT_SAVEPOINT}`).catch(() => {})
+      const back = await runCommand(this.connection, `ROLLBACK TO SAVEPOINT ${IMPORT_SAVEPOINT}`).catch(() => null)
       const stopped = this.cancelRequested || isStop(error)
       return {
         ok: false,
         message: stopped ? 'The import was stopped.' : failure.sqlMessage || failure.message || 'The rows were not added.',
         code: stopped ? 'ER_QUERY_INTERRUPTED' : failure.code,
+        // The server warns when the rollback leaves rows in a table that keeps no transactions.
+        ...(back?.warningStatus
+          ? {
+              notUndone: `The table cannot take rows back, so whatever this import added before it ${
+                stopped ? 'was stopped' : 'failed'
+              } stays in it.`,
+            }
+          : {}),
       }
     } finally {
       this.running = false
     }
+  }
+
+  /** True when a table keeps no transactions, so that rows added to it stay whatever comes after. */
+  private async keepsRows(table: TableRef): Promise<boolean> {
+    const rows = await this.internalQuery(
+      'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
+      [table.database, table.table],
+    )
+    const engine = rows[0]?.[0]
+    return typeof engine === 'string' && NO_ROLLBACK.has(engine.toLowerCase())
   }
 
   async importWarnings(table: TableRef): Promise<string[]> {
