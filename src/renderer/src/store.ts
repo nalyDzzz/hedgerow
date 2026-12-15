@@ -1189,8 +1189,9 @@ export const useStore = create<State>()((set, get) => {
         if (!sessionId) return
 
         for (const [index, sql] of statements.entries()) {
-          // Stop may have been pressed while the session was still opening.
-          if (tabById(id)?.cancelRequested) break
+          // Stop may have been pressed while the session was still opening. A tab that was closed is stopped too:
+          // its session is being closed, and a statement sent before that lands would still run.
+          if (tabById(id)?.cancelRequested ?? true) break
           current = index
           const result = await api.sessions.execute(sessionId, sql, { rowLimit: tab.rowLimit })
           // The result says that the connection was lost. The next run opens another.
@@ -1206,7 +1207,7 @@ export const useStore = create<State>()((set, get) => {
             ...(latest.sessionId === sessionId ? { transaction: result.transaction } : {}),
             ...stringReading(result),
           }))
-          if (result.kind === 'error' || tabById(id)?.cancelRequested) break
+          if (result.kind === 'error' || (tabById(id)?.cancelRequested ?? true)) break
         }
       } catch (error) {
         remember(tab, database, written[current], { kind: 'error', durationMs: 0, database: null })
