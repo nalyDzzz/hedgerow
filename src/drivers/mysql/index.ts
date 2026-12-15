@@ -17,11 +17,13 @@ import type {
   ProgramRef,
   ProgramScript,
   ExplainOptions,
+  ForeignKeyInfo,
   ExplainResult,
   ImportOutcome,
   ImportRows,
   QueryPlan,
   ParameterValue,
+  ReferenceAction,
   ResultColumn,
   RoutineInfo,
   ResultEditing,
@@ -463,6 +465,14 @@ function lowerOneOf<T extends string>(value: unknown, words: readonly T[]): T | 
   return words.find((word) => word === lower)
 }
 
+/** What a foreign key does, as the server words it. The server's default is taken when it says nothing known. */
+function referenceAction(rule: unknown): ReferenceAction {
+  const words = String(rule ?? '').toUpperCase().trim().replace(/\s+/g, ' ')
+  return REFERENCE_ACTIONS.find((action) => action === words) ?? 'NO ACTION'
+}
+
+const REFERENCE_ACTIONS: readonly ReferenceAction[] = ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT']
+
 function nameList(names: string[]): string {
   const quoted = names.map((name) => `\`${name}\``)
   return quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}` : quoted.join('')
@@ -587,7 +597,56 @@ class MysqlSession implements DriverSession {
       }
       tables.get(String(table))?.columns.push(column)
     }
-    return { tables: [...tables.values()], programs: await this.describePrograms(database) }
+    return {
+      tables: [...tables.values()],
+      programs: await this.describePrograms(database),
+      foreignKeys: await this.describeForeignKeys(database),
+    }
+  }
+
+  /**
+   * The foreign keys a database's tables hold, in one query. A server that does
+   * not list them where MySQL does has none to show, and the tables are shown
+   * all the same.
+   */
+  private async describeForeignKeys(database: string): Promise<ForeignKeyInfo[]> {
+    const keyRows = await this.internalQuery(
+      `SELECT k.TABLE_NAME, k.CONSTRAINT_NAME, k.COLUMN_NAME,
+              k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME,
+              r.DELETE_RULE, r.UPDATE_RULE
+       FROM information_schema.KEY_COLUMN_USAGE k
+       JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+         ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+        AND r.TABLE_NAME = k.TABLE_NAME
+       WHERE k.TABLE_SCHEMA = ?
+       ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`,
+      [database],
+    ).catch((error: DriverError): unknown[][] => {
+      // The server refused the question. Anything else, such as a lost connection, is passed on.
+      if (error.code?.startsWith('ER_')) return []
+      throw error
+    })
+
+    // One row per column, so the rows of a key follow each other.
+    const keys = new Map<string, ForeignKeyInfo>()
+    for (const [table, name, column, toSchema, toTable, toColumn, onDelete, onUpdate] of keyRows) {
+      const id = JSON.stringify([String(table), String(name)])
+      let key = keys.get(id)
+      if (!key) {
+        key = {
+          name: String(name),
+          table: { database, table: String(table) },
+          columns: [],
+          references: { database: String(toSchema), table: String(toTable), columns: [] },
+          onDelete: referenceAction(onDelete),
+          onUpdate: referenceAction(onUpdate),
+        }
+        keys.set(id, key)
+      }
+      key.columns.push(String(column))
+      key.references.columns.push(String(toColumn))
+    }
+    return [...keys.values()]
   }
 
   /**
