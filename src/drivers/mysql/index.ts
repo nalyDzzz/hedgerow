@@ -18,6 +18,8 @@ import type {
   ProgramScript,
   ExplainOptions,
   ExplainResult,
+  ImportOutcome,
+  ImportRows,
   QueryPlan,
   ParameterValue,
   ResultColumn,
@@ -49,6 +51,7 @@ import {
   editStatements,
   fillBatchParameters,
   givesNameAway,
+  importStatements,
   isEditStatement,
   isInsert,
   isQuery,
@@ -62,6 +65,7 @@ import {
   statementBody,
   tableQuery,
   writesFile,
+  type ImportColumn,
   type SqlMode,
 } from './sql'
 
@@ -110,6 +114,8 @@ const CANNOT_NEST = new Set([1060, ER_PARSE_ERROR, 1234, 1235])
 const NO_TREE =
   'MySQL plans a single-table UPDATE or DELETE without the tree of steps it uses for other statements, and ' +
   'cannot measure one as it runs. This is the plan it gives instead, with its estimates.'
+/** The point an import takes its rows back to when one of them is refused. */
+const IMPORT_SAVEPOINT = 'hedgerow_import'
 /** Bit of the status the server sends with every answer: a transaction is open. */
 const STATUS_IN_TRANSACTION = 1
 /** Another bit of it: each statement is committed by itself, unless a transaction was started. */
@@ -421,6 +427,11 @@ function generatedId(header: OkHeader): string | null {
 /** True for a binary value that was only loaded in part, so that its whole value is not known. */
 function isCutShort(value: CellValue): boolean {
   return typeof value === 'object' && value !== null && value.preview.length !== value.bytes * 2
+}
+
+/** True for the error a statement fails with when cancel() interrupts it. */
+function isStop(error: unknown): boolean {
+  return (error as MysqlError).code === 'ER_QUERY_INTERRUPTED' || (error as MysqlError).errno === ER_QUERY_INTERRUPTED
 }
 
 /** True when two rows carry the same key, which means the result holds one row of the table twice. */
@@ -1335,6 +1346,154 @@ class MysqlSession implements DriverSession {
       program,
       rows.map(([name, mode, dataType]) => toParameter(name, mode, dataType)),
     )
+  }
+
+  async importRows(request: ImportRows): Promise<ImportOutcome> {
+    if (request.rows.length === 0) return { ok: true, inserted: 0 }
+    // Worked out first, so that rows which cannot be written fail before anything runs.
+    const columns = await this.importColumns(request.table, request.columns)
+    const mode = await this.sqlMode()
+    const statements = importStatements(request.table, columns, request.rows, mode)
+    this.assertOpen()
+    this.begin()
+    /** True once the savepoint this call's rows are taken back to has been set. */
+    let marked = false
+    try {
+      await this.settle()
+      const before = await runCommand(this.connection, 'DO 0')
+      this.noteStatus(before.serverStatus)
+      if (!((before.serverStatus ?? 0) & STATUS_IN_TRANSACTION)) {
+        throw new DriverError(
+          'Rows are imported in a transaction, so that a failed import can be taken back, and this session has none open.',
+          'NO_TRANSACTION',
+        )
+      }
+      await runCommand(this.connection, `SAVEPOINT ${IMPORT_SAVEPOINT}`)
+      marked = true
+
+      let inserted = 0
+      let refused: unknown = null
+      try {
+        for (const statement of statements) {
+          this.stopIfAsked()
+          inserted += (await this.insertChecked(statement.sql)).affectedRows ?? 0
+        }
+      } catch (error) {
+        if (this.cancelRequested || (error as MysqlError).fatal || isStop(error)) throw error
+        refused = error
+      }
+
+      if (refused !== null) {
+        // The statement says what was wrong, but not always with which row. Added again one row at a
+        // time, the first that fails is the one: rows before it are in, as they were in the statement.
+        await runCommand(this.connection, `ROLLBACK TO SAVEPOINT ${IMPORT_SAVEPOINT}`)
+        let row: number | undefined
+        for (const [at, values] of request.rows.entries()) {
+          this.stopIfAsked()
+          try {
+            await this.insertChecked(importStatements(request.table, columns, [values], mode)[0].sql)
+          } catch (error) {
+            if (this.cancelRequested || (error as MysqlError).fatal || isStop(error)) throw error
+            row = at
+            refused = error
+            break
+          }
+        }
+        this.running = false
+        await this.settle()
+        await runCommand(this.connection, `ROLLBACK TO SAVEPOINT ${IMPORT_SAVEPOINT}`)
+        const failure = refused as MysqlError
+        return {
+          ok: false,
+          ...(row !== undefined ? { row } : {}),
+          message: failure.sqlMessage || failure.message || 'The table refused the rows.',
+          code: failure.code,
+        }
+      }
+
+      // From here a stop could only land on the release. One that came in time still takes the rows back.
+      this.running = false
+      await this.settle()
+      this.stopIfAsked()
+      await runCommand(this.connection, `RELEASE SAVEPOINT ${IMPORT_SAVEPOINT}`)
+      return { ok: true, inserted }
+    } catch (error) {
+      this.running = false
+      const failure = error as MysqlError
+      if (failure.fatal) this.closed = true
+      // The server takes back whatever a connection that ends had not committed.
+      if (this.closed) {
+        return {
+          ok: false,
+          message: failure.sqlMessage || failure.message || 'The connection failed.',
+          code: failure.code,
+          connectionLost: true,
+        }
+      }
+      await this.settle().catch(() => {})
+      if (!marked) throw error instanceof DriverError ? error : describeError(failure, this.params)
+      // A deadlock ends the whole transaction, and the savepoint with it. Then nothing is left to take back.
+      await runCommand(this.connection, `ROLLBACK TO SAVEPOINT ${IMPORT_SAVEPOINT}`).catch(() => {})
+      const stopped = this.cancelRequested || isStop(error)
+      return {
+        ok: false,
+        message: stopped ? 'The import was stopped.' : failure.sqlMessage || failure.message || 'The rows were not added.',
+        code: stopped ? 'ER_QUERY_INTERRUPTED' : failure.code,
+      }
+    } finally {
+      this.running = false
+    }
+  }
+
+  async importWarnings(table: TableRef): Promise<string[]> {
+    const rows = await this.internalQuery(
+      'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
+      [table.database, table.table],
+    )
+    const engine = rows[0]?.[0]
+    if (typeof engine !== 'string' || !NO_ROLLBACK.has(engine.toLowerCase())) return []
+    return [
+      `\`${table.table}\` is a ${engine} table, and ${engine} cannot take rows back. If the import fails or is ` +
+        'stopped part of the way, the rows added until then stay in the table.',
+    ]
+  }
+
+  /** The columns rows are imported into, with their types. Rejects for a table or a column that is not there. */
+  private async importColumns(table: TableRef, names: string[]): Promise<ImportColumn[]> {
+    const rows = await this.internalQuery(
+      'SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
+      [table.database, table.table],
+    )
+    if (rows.length === 0) {
+      throw new DriverError(`There is no table \`${table.table}\` in \`${table.database}\`.`, 'NO_SUCH_TABLE')
+    }
+    // MySQL takes a column's name in any case.
+    const types = new Map(rows.map(([name, type]) => [String(name).toLowerCase(), String(type)]))
+    return names.map((name) => {
+      const type = types.get(name.toLowerCase())
+      if (type === undefined) throw new DriverError(`\`${table.table}\` has no column \`${name}\`.`, 'NO_SUCH_COLUMN')
+      return { name, type }
+    })
+  }
+
+  /** Runs an INSERT, and fails as the statement would have if the server warns that it changed a value. */
+  private async insertChecked(sql: string): Promise<OkHeader> {
+    const header = await runCommand(this.connection, sql)
+    this.noteStatus(header.serverStatus)
+    // A lenient server stores a value it had to cut or change, and only warns about it.
+    if (header.warningStatus) {
+      const warnings = await queryRows(this.connection, 'SHOW WARNINGS LIMIT 3')
+      const said = warnings.map((warning) => String(warning[2])).join(' ')
+      throw new DriverError(`The server raised a warning: ${said || 'no details given.'}`, 'WARNING')
+    }
+    return header
+  }
+
+  /** Stops what is running when cancel() came before the server was reached. */
+  private stopIfAsked(): void {
+    if (this.cancelRequested) {
+      throw Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_INTERRUPTED' })
+    }
   }
 
   async close(): Promise<void> {

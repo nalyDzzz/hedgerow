@@ -471,6 +471,32 @@ export type SaveResult =
       durationMs: number
     }
 
+/**
+ * Rows read from a file, to be added to a table. Each row holds a value for
+ * each of `columns`, in that order: text as the file has it, or NULL.
+ */
+export interface ImportRows {
+  table: TableRef
+  /** The table's columns the values go into, as the table names them. Every other column gets its default. */
+  columns: string[]
+  rows: (string | null)[][]
+}
+
+/** What adding rows from a file did. When it is not `ok`, none of the rows it was given were added. */
+export type ImportOutcome =
+  | { ok: true; inserted: number }
+  | {
+      ok: false
+      /** The row the table refused, by its place in the request. Absent when no single row was to blame, or the import was stopped. */
+      row?: number
+      /** Why, as the server said it, in words fit to show a person as-is. */
+      message: string
+      /** Driver-specific code, e.g. `ER_DUP_ENTRY`. `ER_QUERY_INTERRUPTED` when `cancel` stopped it. */
+      code?: string
+      /** True when the connection failed. The session cannot be used again. */
+      connectionLost?: boolean
+    }
+
 export interface ColumnInfo {
   name: string
   /** Full declared type, e.g. `varchar(255)`. */
@@ -786,6 +812,24 @@ export interface DriverSession {
    * each value it takes, which fails until a value is put in its place. Runs nothing.
    */
   programCall(program: ProgramRef): Promise<ProgramScript>
+  /**
+   * Adds rows read from a file to a table, with INSERT statements the driver
+   * writes, many rows to a statement. Each value is written so that its column
+   * reads it as its own kind of value, and the server refuses one it cannot
+   * read. It runs in the transaction the session has open, and rejects when
+   * none is, since nothing it added could then be taken back. A row the table
+   * refuses, a value the server warns it had to change, or `cancel` takes back
+   * every row of this call, and the outcome says which row and why. Rows added
+   * by earlier calls stay until the transaction ends.
+   */
+  importRows(request: ImportRows): Promise<ImportOutcome>
+  /**
+   * What adding rows to a table from a file cannot promise, in sentences fit to
+   * show a person as-is: for a table whose engine keeps no transactions, that
+   * rows added before a failure stay. The table need not exist yet. Empty when
+   * a failed import leaves the table as it was. Changes nothing.
+   */
+  importWarnings(table: TableRef): Promise<string[]>
   /** Ends the session. A statement it is still running is interrupted first, not left to finish unseen. */
   close(): Promise<void>
 }

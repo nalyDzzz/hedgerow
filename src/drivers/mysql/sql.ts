@@ -375,6 +375,92 @@ export function insertStatements(columns: ResultColumn[], rows: CellValue[][]): 
   return rows.map((row) => `${into} (${row.map((value, at) => copiedLiteral(value, columns[at])).join(', ')});`).join('\n')
 }
 
+/** A column rows are imported into: its name, and its type as `information_schema.COLUMNS.DATA_TYPE` gives it. */
+export interface ImportColumn {
+  name: string
+  type: string
+}
+
+/** Types whose values are numbers, which a number from a file goes into as it is written. */
+const NUMBER_TYPES = new Set([
+  'tinyint',
+  'smallint',
+  'mediumint',
+  'int',
+  'integer',
+  'bigint',
+  'decimal',
+  'numeric',
+  'float',
+  'double',
+  'real',
+  'year',
+])
+/** Types whose values are bytes, which a value written in hex, as `0xBEEF`, goes into as those bytes. */
+const BYTE_TYPES = new Set(['binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob', 'bit'])
+const HEX_BYTES = /^0x(?:[0-9a-f]{2})*$/i
+
+/**
+ * A value from a file, written for the column it goes into. Text is a string
+ * the column reads as its own kind of value, as MySQL reads `'2026-01-02'` as a
+ * date and `'42'` as a number, and refuses what it cannot read. A number going
+ * into a number column is written as it stands, so that a BIT column takes 5 as
+ * five and not as the character 5. A value written in hex, as Hedgerow exports
+ * a binary value, goes into a binary or BIT column as those bytes.
+ */
+export function importLiteral(value: string | null, column: ImportColumn, mode: SqlMode): string {
+  if (value === null) return 'NULL'
+  const type = column.type.toLowerCase()
+  const trimmed = value.trim()
+  if ((NUMBER_TYPES.has(type) || type === 'bit') && NUMBER.test(trimmed)) return trimmed
+  if (BYTE_TYPES.has(type) && HEX_BYTES.test(trimmed)) return trimmed.length === 2 ? "X''" : `X'${trimmed.slice(2).toUpperCase()}'`
+  return quoteString(value, mode)
+}
+
+/** Each statement of an import, with the rows it adds: from row `first`, `count` of them. */
+export interface ImportStatement {
+  sql: string
+  first: number
+  count: number
+}
+
+/**
+ * INSERT statements that add rows from a file to a table, as many rows to a
+ * statement as fit in about `size` characters, so that none comes near the
+ * largest statement a server takes. A row longer than that has a statement of
+ * its own. Columns that are not named get their defaults.
+ */
+export function importStatements(
+  table: TableRef,
+  columns: ImportColumn[],
+  rows: (string | null)[][],
+  mode: SqlMode,
+  size = 1_000_000,
+): ImportStatement[] {
+  if (columns.length === 0) throw new DriverError('No column was chosen to import into.', 'NOTHING_TO_WRITE')
+  const into = `INSERT INTO ${quoteTable(table)} (${columns.map((column) => quoteIdentifier(column.name)).join(', ')}) VALUES\n`
+  const statements: ImportStatement[] = []
+  let values: string[] = []
+  let length = into.length
+  let first = 0
+  rows.forEach((row, at) => {
+    if (row.length !== columns.length) {
+      throw new DriverError(`Row ${at + 1} has ${row.length} values for ${columns.length} columns.`, 'ROW_SHAPE')
+    }
+    const written = `(${row.map((value, col) => importLiteral(value, columns[col], mode)).join(', ')})`
+    if (values.length > 0 && length + written.length + 2 > size) {
+      statements.push({ sql: into + values.join(',\n'), first, count: values.length })
+      values = []
+      length = into.length
+      first = at
+    }
+    values.push(written)
+    length += written.length + 2
+  })
+  if (values.length > 0) statements.push({ sql: into + values.join(',\n'), first, count: values.length })
+  return statements
+}
+
 /**
  * A WHERE clause that finds the rows holding these values: every value of a
  * row must match, and any of the rows may. The values of one column are put in

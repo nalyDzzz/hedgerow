@@ -11,6 +11,8 @@ import {
   fillBatchParameters,
   fillParameters,
   givesNameAway,
+  importLiteral,
+  importStatements,
   isEditStatement,
   isInsert,
   isQuery,
@@ -1211,5 +1213,68 @@ describe('parameters in a statement', () => {
       usual,
     )
     expect(before).toEqual(["SELECT 'C:\\\\temp'", "SET sql_mode = 'NO_BACKSLASH_ESCAPES', @p = 'C:\\\\temp'"])
+  })
+})
+
+describe('rows imported from a file', () => {
+  const table = { database: 'shop', table: 'items' }
+  const of = (type: string) => ({ name: 'c', type })
+
+  it('writes text as a string the column reads as its own kind of value', () => {
+    expect(importLiteral('2026-01-02', of('date'), usual)).toBe("'2026-01-02'")
+    expect(importLiteral('{"a": 1.50}', of('json'), usual)).toBe(`'{"a": 1.50}'`)
+    expect(importLiteral("it's", of('varchar'), usual)).toBe("'it''s'")
+    expect(importLiteral('', of('varchar'), usual)).toBe("''")
+    expect(importLiteral(null, of('int'), usual)).toBe('NULL')
+  })
+
+  it('writes a number for a number column as it stands, with every digit', () => {
+    expect(importLiteral('18446744073709551615', of('bigint'), usual)).toBe('18446744073709551615')
+    expect(importLiteral(' 12.50 ', of('decimal'), usual)).toBe('12.50')
+    expect(importLiteral('5', of('bit'), usual)).toBe('5')
+    // Not a number: the server says so, instead of a guess here.
+    expect(importLiteral('n/a', of('int'), usual)).toBe("'n/a'")
+    expect(importLiteral('', of('int'), usual)).toBe("''")
+  })
+
+  it('takes hex as bytes for a binary or BIT column, and as text anywhere else', () => {
+    expect(importLiteral('0xbeef', of('varbinary'), usual)).toBe("X'BEEF'")
+    expect(importLiteral('0x', of('blob'), usual)).toBe("X''")
+    expect(importLiteral('0x0102', of('bit'), usual)).toBe("X'0102'")
+    expect(importLiteral('0xbeef', of('varchar'), usual)).toBe("'0xbeef'")
+    // Half a byte is not bytes.
+    expect(importLiteral('0xabc', of('varbinary'), usual)).toBe("'0xabc'")
+  })
+
+  it('quotes a backslash the way the session reads one', () => {
+    expect(importLiteral('C:\\temp', of('text'), usual)).toBe("'C:\\\\temp'")
+    expect(importLiteral('C:\\temp', of('text'), literalBackslash)).toBe("'C:\\temp'")
+  })
+
+  it('puts many rows in one statement, naming only the columns chosen', () => {
+    expect(
+      importStatements(table, [of('int'), { name: 'na`me', type: 'varchar' }], [['1', 'a'], ['2', null]], usual),
+    ).toEqual([{ sql: "INSERT INTO `shop`.`items` (`c`, `na``me`) VALUES\n(1, 'a'),\n(2, NULL)", first: 0, count: 2 }])
+  })
+
+  it('starts another statement before one grows too long, and gives a long row one of its own', () => {
+    const rows = [['aaaa'], ['bbbb'], ['c'.repeat(100)], ['dddd']]
+    const statements = importStatements(table, [of('text')], rows, usual, 55)
+    expect(statements.map(({ first, count }) => [first, count])).toEqual([
+      [0, 1],
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ])
+    expect(importStatements(table, [of('text')], rows, usual, 80).map(({ first, count }) => [first, count])).toEqual([
+      [0, 2],
+      [2, 1],
+      [3, 1],
+    ])
+  })
+
+  it('refuses rows that do not fit the columns, and no columns at all', () => {
+    expect(() => importStatements(table, [of('int')], [['1', '2']], usual)).toThrow('Row 1 has 2 values for 1 columns.')
+    expect(() => importStatements(table, [], [[]], usual)).toThrow('No column was chosen')
   })
 })
