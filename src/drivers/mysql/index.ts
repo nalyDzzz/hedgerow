@@ -85,6 +85,10 @@ const FLAG_PART_OF_KEY = 16384
 const ER_QUERY_INTERRUPTED = 1317
 const ER_PARSE_ERROR = 1064
 const ER_UNKNOWN_SYSTEM_VARIABLE = 1193
+/** What the server says when a savepoint is gone, as it is once the server has rolled back the whole transaction. */
+const ER_SP_DOES_NOT_EXIST = 1305
+/** The savepoint a save sets inside a transaction it did not open, to take back its own statements only. */
+const SAVEPOINT = 'hedgerow_save'
 /** What the server says of a statement that would write in a read-only transaction. */
 const ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION = 1792
 /**
@@ -509,6 +513,11 @@ class MysqlSession implements DriverSession {
     this.escapes = (status & STATUS_NO_BACKSLASH_ESCAPES) === 0
   }
 
+  /** Whether the session commits each statement by itself, as the server last said. Nothing before it has said. */
+  private commitMode(): Pick<StatementResult, 'autocommit'> {
+    return this.status === null ? {} : { autocommit: (this.status & STATUS_AUTOCOMMIT) !== 0 }
+  }
+
   /** True when the session was opened read-only. */
   private get readOnly(): boolean {
     return this.params.readOnly === true
@@ -669,7 +678,12 @@ class MysqlSession implements DriverSession {
       if (/^\s*use\s/i.test(sql)) await this.refreshDatabase()
       const transaction = await this.transactionOpen(outcome.kind === 'rows' && isQuery(sql))
 
-      const session = { database: this.currentDatabase, transaction, backslashEscapes: this.escapes }
+      const session = {
+        database: this.currentDatabase,
+        transaction,
+        backslashEscapes: this.escapes,
+        ...this.commitMode(),
+      }
 
       if (outcome.kind === 'ok') return { ...outcome, durationMs, ...session }
 
@@ -709,6 +723,7 @@ class MysqlSession implements DriverSession {
         database: this.currentDatabase,
         transaction: await this.transactionOpen(isQuery(sql)),
         backslashEscapes: this.escapes,
+        ...this.commitMode(),
       }
     }
   }
@@ -1019,6 +1034,11 @@ class MysqlSession implements DriverSession {
     const started = performance.now()
     const elapsed = () => Math.round((performance.now() - started) * 10) / 10
     let inTransaction = false
+    /**
+     * True when the statements run inside a transaction the save did not open: one the session had open, or
+     * would open for them because it does not commit each statement by itself. They are not committed then.
+     */
+    let inside = false
     /** True from the moment COMMIT is sent until the server has answered it. */
     let committing = false
     /** True once a statement has been sent, and with it whatever a trigger does when it runs. */
@@ -1034,21 +1054,18 @@ class MysqlSession implements DriverSession {
       this.begin()
       await this.settle()
 
-      // START TRANSACTION would quietly commit a transaction this session already has open.
-      const before = await runCommand(this.connection, 'DO 0')
-      if ((before.serverStatus ?? 0) & STATUS_IN_TRANSACTION) {
-        throw new DriverError(
-          'This tab has a transaction open, or autocommit is off. Commit or roll back first, then save again.',
-          'IN_TRANSACTION',
-        )
-      }
+      // START TRANSACTION would quietly commit a transaction this session already has open, and a COMMIT would
+      // commit what the tab changed before the save. Inside one, a savepoint keeps the save whole instead.
+      // A status that says nothing is taken for a transaction: nothing is committed that should not be.
+      const before = (await runCommand(this.connection, 'DO 0')).serverStatus ?? 0
+      inside = (before & STATUS_IN_TRANSACTION) !== 0 || (before & STATUS_AUTOCOMMIT) === 0
 
       // Anything else could commit on its own, such as an ALTER TABLE, and break the promise of all or nothing.
       at = statements.findIndex((sql) => !isEditStatement(sql))
       if (at >= 0) throw new DriverError('The statement is not a change to one row of a table.', 'NOT_A_CHANGE')
       at = undefined
 
-      await runCommand(this.connection, 'START TRANSACTION')
+      await runCommand(this.connection, inside ? `SAVEPOINT ${SAVEPOINT}` : 'START TRANSACTION')
       inTransaction = true
       for (const [index, sql] of statements.entries()) {
         at = index
@@ -1085,6 +1102,11 @@ class MysqlSession implements DriverSession {
       if (this.cancelRequested) {
         throw Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_INTERRUPTED' })
       }
+      if (inside) {
+        await runCommand(this.connection, `RELEASE SAVEPOINT ${SAVEPOINT}`)
+        inTransaction = false
+        return { ok: true, durationMs: elapsed(), insertIds, uncommitted: true }
+      }
       committing = true
       await runCommand(this.connection, 'COMMIT')
       committing = false
@@ -1097,16 +1119,26 @@ class MysqlSession implements DriverSession {
       this.running = false
       await this.settle()
       let notUndone: string | undefined
+      /** True when the transaction the save ran inside is gone, with what the tab had changed in it before. */
+      let wholeTransaction = false
       if (committing && this.closed) {
         notUndone =
           'The connection failed while the changes were being committed, so it is not known whether they were ' +
           'stored. Run the statement again to see what the table holds now.'
+      } else if (inTransaction && inside) {
+        const back = await this.rollBackTo(sent)
+        notUndone = back.notUndone
+        wholeTransaction = back.wholeTransaction
       } else if (inTransaction) {
         notUndone = await this.rollBack(sent)
       }
+      const said = failure.sqlMessage || failure.message || 'The save failed.'
       return {
         ok: false,
-        message: failure.sqlMessage || failure.message || 'The save failed.',
+        message: wholeTransaction
+          ? `${said} The server rolled back the whole transaction, and with it everything this tab had changed ` +
+            'in it before the save.'
+          : said,
         code: failure.code,
         statement: at,
         ...(this.closed ? { connectionLost: true } : {}),
@@ -1141,6 +1173,40 @@ class MysqlSession implements DriverSession {
         'statements changed in the table when a connection ends. What a trigger may have written to a table ' +
         'that keeps no transactions stays, and it is not known whether one did.'
       )
+    }
+  }
+
+  /**
+   * Takes back what a save inside a transaction has done so far, and only that:
+   * what the tab changed in the transaction before the save stays. Says when
+   * more went: the server rolls back the whole transaction after a deadlock,
+   * and whatever a connection leaves open when it fails.
+   */
+  private async rollBackTo(sent: boolean): Promise<{ notUndone?: string; wholeTransaction: boolean }> {
+    try {
+      const undone = await runCommand(this.connection, `ROLLBACK TO SAVEPOINT ${SAVEPOINT}`)
+      await runCommand(this.connection, `RELEASE SAVEPOINT ${SAVEPOINT}`).catch(() => {})
+      if (!undone.warningStatus) return { wholeTransaction: false }
+      const warnings = await queryRows(this.connection, 'SHOW WARNINGS LIMIT 3')
+      const said = warnings.map((warning) => String(warning[2])).join(' ')
+      return {
+        notUndone: `The server could not undo all of it. It said: ${said || 'nothing more.'}`,
+        wholeTransaction: false,
+      }
+    } catch (error) {
+      if ((error as MysqlError).errno === ER_SP_DOES_NOT_EXIST) return { wholeTransaction: true }
+      // The connection is gone, and the transaction with it, as `rollBack` says.
+      return {
+        wholeTransaction: true,
+        ...(sent
+          ? {
+              notUndone:
+                'The connection failed before the server could say that everything was undone. It takes back ' +
+                'what the statements changed in the table when a connection ends. What a trigger may have ' +
+                'written to a table that keeps no transactions stays, and it is not known whether one did.',
+            }
+          : {}),
+      }
     }
   }
 

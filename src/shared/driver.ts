@@ -240,6 +240,12 @@ export type StatementResult = (RowsResult | OkResult | ErrorResult) & {
    * when the statement never reached a session.
    */
   backslashEscapes?: boolean
+  /**
+   * False when the session does not commit each statement by itself after the
+   * statement, as after `SET autocommit = 0`: what changes data stays in a
+   * transaction until it is committed. Absent when the statement never reached a session.
+   */
+  autocommit?: boolean
 }
 
 export interface ExecuteOptions {
@@ -426,6 +432,12 @@ export type SaveResult =
        * the row a statement added, or null when it added none or generated none.
        */
       insertIds?: (string | null)[]
+      /**
+       * True when the changes went into the transaction the session has open,
+       * which it had before or opened for them because it does not commit each
+       * statement by itself. They are not committed: they stay or go with that transaction.
+       */
+      uncommitted?: boolean
     }
   | {
       ok: false
@@ -703,10 +715,17 @@ export interface DriverSession {
    */
   planEdits(request: EditRequest): Promise<string[]>
   /**
-   * Runs statements from `planEdits` in one transaction. Commits only if every
-   * statement changes or adds exactly one row and none raises a warning;
-   * otherwise everything is rolled back, and if the server cannot roll all of
-   * it back the result says so. Never rejects for SQL errors.
+   * Runs statements from `planEdits` as one change, which takes effect only if
+   * every statement changes or adds exactly one row and none raises a warning;
+   * otherwise all of it is taken back, and if the server cannot take back all
+   * of it the result says so. Never rejects for SQL errors.
+   *
+   * Outside a transaction, with each statement committed by itself, they run
+   * in a transaction of their own, which is committed. When the session has a
+   * transaction open, or does not commit each statement by itself, they run
+   * inside that transaction and are not committed: whoever opened it commits
+   * it or rolls it back, and the result says `uncommitted`. A save never
+   * commits a transaction it did not open.
    */
   applyEdits(statements: string[]): Promise<SaveResult>
   /**

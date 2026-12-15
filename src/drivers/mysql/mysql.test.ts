@@ -437,6 +437,19 @@ describe.skipIf(!port)('mysql driver', () => {
     await other.close()
   })
 
+  it('says whether the session commits each statement by itself', async () => {
+    const other = await mysqlDriver.connect({ ...params, database: DB })
+    const commits = async (sql: string) => (await other.execute(sql, options)).autocommit
+
+    expect(await commits('SELECT n FROM many LIMIT 1')).toBe(true)
+    expect(await commits('SET autocommit = 0')).toBe(false)
+    expect(await commits('SELECT n FROM many LIMIT 1')).toBe(false)
+    expect(await commits('SELEC nonsense')).toBe(false)
+    // Turning it back on commits what is open, as MySQL does.
+    expect(await other.execute('SET autocommit = 1', options)).toMatchObject({ autocommit: true, transaction: false })
+    await other.close()
+  })
+
   it('says how the session reads a backslash in a string, and follows a change of it', async () => {
     const other = await mysqlDriver.connect({ ...params, database: DB })
     const reads = async (sql: string) => (await other.execute(sql, options)).backslashEscapes
@@ -1158,14 +1171,80 @@ describe.skipIf(!port)('mysql driver', () => {
       expect((await select('SELECT * FROM heap')).columns).toHaveLength(2)
     })
 
-    it('leaves a transaction the session already has open alone', async () => {
-      await run('START TRANSACTION')
-      await run("UPDATE people SET bio = 'uncommitted' WHERE id = 1")
-      const outcome = await session.applyEdits([`UPDATE ${TABLE} SET \`bio\` = 'after' WHERE \`id\` = 3`])
-      expect(outcome).toMatchObject({ ok: false, code: 'IN_TRANSACTION' })
-      // Had the save started its own transaction, this change would now be committed.
-      await run('ROLLBACK')
-      expect(await bio(1)).toBe('before')
+    describe('inside a transaction the session has open', () => {
+      const save = (id: number, value: string) =>
+        session.applyEdits([`UPDATE ${TABLE} SET \`bio\` = '${value}' WHERE \`id\` = ${id}`])
+      const open = async () => (await session.execute('SELECT 1', options)).transaction
+
+      it('goes into it without committing, and leaves it open', async () => {
+        const was = await bio(3)
+        await run('START TRANSACTION')
+        await run("UPDATE people SET bio = 'uncommitted' WHERE id = 1")
+        expect(await save(3, 'saved')).toMatchObject({ ok: true, uncommitted: true })
+        expect(await open()).toBe(true)
+        expect(await bio(3)).toBe('saved')
+        // Had the save committed, both changes would now be stored.
+        await run('ROLLBACK')
+        expect([await bio(1), await bio(3)]).toEqual(['before', was])
+      })
+
+      it('takes back only its own statements when one of them fails', async () => {
+        const was = await bio(3)
+        await run('START TRANSACTION')
+        await run("UPDATE people SET bio = 'kept' WHERE id = 1")
+        const outcome = await session.applyEdits([
+          `UPDATE ${TABLE} SET \`bio\` = 'gone' WHERE \`id\` = 3`,
+          `UPDATE ${TABLE} SET \`bio\` = 'nobody' WHERE \`id\` = 999`,
+        ])
+        expect(outcome).toMatchObject({ ok: false, statement: 1, code: 'ROW_COUNT' })
+        expect(outcome).not.toHaveProperty('notUndone')
+        expect(outcome).toMatchObject({ message: expect.not.stringMatching(/whole transaction/) })
+        expect([await bio(1), await bio(3)]).toEqual(['kept', was])
+        expect(await open()).toBe(true)
+        await run('ROLLBACK')
+        expect(await bio(1)).toBe('before')
+      })
+
+      it('says so when the server rolled back the whole transaction', async () => {
+        const other = await mysqlDriver.connect({ ...params, database: DB })
+        await other.execute('START TRANSACTION', options)
+        await other.execute("UPDATE people SET bio = 'other' WHERE id = 3", options)
+        // More written, so that the server picks the save's transaction to roll back when they deadlock.
+        await other.execute('UPDATE many SET n = n + 1000', options)
+        await run('START TRANSACTION')
+        await run("UPDATE people SET bio = 'mine' WHERE id = 1")
+        const pending = save(3, 'waits')
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        await other.execute("UPDATE people SET bio = 'other' WHERE id = 1", options)
+        const outcome = await pending
+        await other.execute('ROLLBACK', options)
+        await other.close()
+        expect(outcome).toMatchObject({ ok: false, code: 'ER_LOCK_DEADLOCK' })
+        expect(outcome).toMatchObject({ message: expect.stringMatching(/rolled back the whole transaction/) })
+        expect(await open()).toBe(false)
+        expect(await bio(1)).toBe('before')
+      })
+
+      it('goes into the transaction that autocommit being off opens, until it is committed', async () => {
+        const was = await bio(3)
+        await run('SET autocommit = 0')
+        try {
+          expect(await save(3, 'manual')).toMatchObject({ ok: true, uncommitted: true })
+          await run('ROLLBACK')
+          expect(await bio(3)).toBe(was)
+          expect(await save(3, 'manual')).toMatchObject({ ok: true, uncommitted: true })
+          await run('COMMIT')
+        } finally {
+          await run('SET autocommit = 1')
+        }
+        expect(await bio(3)).toBe('manual')
+        // With autocommit on again, and nothing open, a save commits as it always has.
+        expect(typeof was).toBe('string')
+        const restored = await save(3, was as string)
+        expect(restored).toMatchObject({ ok: true })
+        expect(restored).not.toHaveProperty('uncommitted')
+        expect(await open()).toBe(false)
+      })
     })
 
     describe('adding rows', () => {
