@@ -18,6 +18,7 @@ import {
 } from '@/store'
 import { FindBar } from './FindBar'
 import { Pager } from './Pager'
+import { PlanView } from './PlanView'
 import { ResultsGrid } from './ResultsGrid'
 import { SaveChangesDialog, type SavePlan } from './SaveChangesDialog'
 import { StatementButton } from './StatementButton'
@@ -87,6 +88,7 @@ function summary(entry: ResultEntry): string {
   const { result } = entry
   if (result.kind === 'error') return result.code === 'ER_QUERY_INTERRUPTED' ? 'Stopped' : 'Failed'
   if (result.kind === 'ok') return `${plural(result.affectedRows, 'row')} affected`
+  if (result.kind === 'plan') return result.plan.measured ? 'Measured plan' : 'Plan'
   const count = plural(result.rows.length, 'row')
   return result.truncated ? `First ${count}` : count
 }
@@ -302,7 +304,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                   item.result.kind === 'error' && 'text-destructive',
                 )}
               >
-                {index + 1}
+                {item.explained ? 'Plan' : index + 1}
                 {countChanges(item.staged) > 0 && <span aria-label="Has unsaved changes">*</span>}
               </button>
             ))}
@@ -489,6 +491,9 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                 </p>
               )}
             </div>
+          ) : entry.result.kind === 'plan' ? (
+            // Its own view for each plan: what was folded and selected in one is not carried to the next.
+            <PlanView key={entry.id} plan={entry.result.plan} sql={entry.sql} />
           ) : entry.result.kind === 'error' ? (
             <ErrorView sql={entry.sql} result={entry.result} />
           ) : entry.result.kind === 'ok' ? (

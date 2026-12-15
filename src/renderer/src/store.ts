@@ -4,6 +4,8 @@ import type {
   CellValue,
   DatabaseInfo,
   ProgramRef,
+  ExplainOptions,
+  ExplainedResult,
   RowChange,
   RowsResult,
   SaveResult,
@@ -78,7 +80,10 @@ export interface ResultEntry {
   /** Stays the same when a save reloads the rows, so the grid keeps its place. */
   id: number
   sql: string
-  result: StatementResult
+  /** What running the statement gave, or for an entry Explain made, its plan or why there is none. */
+  result: StatementResult | ExplainedResult
+  /** True for the entry Explain made. A tab has at most one, and it goes beside the results of the last run. */
+  explained?: true
   staged?: StagedChanges
   /** How many changes the last save wrote. Shown until something else happens to this result. */
   saved?: number
@@ -230,6 +235,14 @@ export interface DiscardPrompt {
   entryId?: number
 }
 
+/** Asked before Explain Analyze runs a statement that does more than read, since measuring it runs it. */
+export interface AnalyzePrompt {
+  tabId: string
+  sql: string
+  /** Why it needs a yes, as the driver says it. */
+  reason: string
+}
+
 interface State {
   connections: SavedConnection[]
   loaded: boolean
@@ -244,6 +257,7 @@ interface State {
   dialog: DialogState
   inspectorOpen: boolean
   discardPrompt: DiscardPrompt | null
+  analyzePrompt: AnalyzePrompt | null
   schemaDialog: SchemaDialogState | null
 
   loadConnections(): Promise<void>
@@ -294,6 +308,19 @@ interface State {
    * the count. Runs its statement again, in the database it ran in the first time.
    */
   countRows(id: string, entryId: number): Promise<number | undefined>
+  /**
+   * Shows how the database would run a statement, or with `analyze` runs it and
+   * shows how it ran. The plan goes beside the tab's results, in place of the
+   * plan before it. A statement that does more than read is measured only after
+   * `analyzePrompt` has been answered yes. Given more than one statement, it
+   * says that it explains one at a time.
+   */
+  explain(id: string, statements: string[], options: ExplainOptions): Promise<void>
+  /**
+   * Answers the question in `analyzePrompt`: run the statement to measure it
+   * after all, show the plan without running it, or neither.
+   */
+  answerAnalyze(answer: 'measure' | 'estimate' | null): void
 
   /**
    * Shows a table tab's rows with a filter and an order as they were typed. The
@@ -378,7 +405,9 @@ function message(error: unknown): string {
 }
 
 /** What a result says about how its session reads a backslash, as the tab keeps it. Nothing when it does not say. */
-function stringReading(result: StatementResult): Pick<Tab, 'backslashEscapes'> | Record<string, never> {
+function stringReading(
+  result: Pick<StatementResult, 'backslashEscapes'>,
+): Pick<Tab, 'backslashEscapes'> | Record<string, never> {
   return result.backslashEscapes === undefined ? {} : { backslashEscapes: result.backslashEscapes }
 }
 
@@ -791,6 +820,7 @@ export const useStore = create<State>()((set, get) => {
     dialog: { mode: 'closed' },
     inspectorOpen: false,
     discardPrompt: null,
+    analyzePrompt: null,
     schemaDialog: null,
 
     async loadConnections() {
@@ -1205,6 +1235,62 @@ export const useStore = create<State>()((set, get) => {
       } finally {
         patchTab(id, { running: false, counting: false, cancelRequested: false })
       }
+    },
+
+    async explain(id, statements, options) {
+      const tab = tabById(id)
+      if (!tab || tab.running || statements.length === 0) return
+      const sql = statements.join('\n')
+      /** Puts the plan beside the results. Rows on screen, and changes made to them, stay. */
+      const show = (result: ExplainedResult, sessionId: string | null) =>
+        patchTab(id, (latest) => {
+          const kept = latest.results.filter((entry) => !entry.explained)
+          return {
+            results: [...kept, { id: ++resultCounter, sql, result, explained: true }],
+            activeResult: kept.length,
+            selected: null,
+            database: result.database,
+            // A session that was let go has nothing open any more, whatever its last answer said.
+            ...(sessionId !== null && latest.sessionId === sessionId ? { transaction: result.transaction } : {}),
+            ...stringReading(result),
+          }
+        })
+
+      if (statements.length > 1) {
+        const said =
+          `The selection holds ${statements.length} statements, and a plan is for one. Select one of them, or put ` +
+          'the cursor in it and select nothing.'
+        show({ kind: 'error', message: said, durationMs: 0, database: tab.database, transaction: tab.transaction }, null)
+        return
+      }
+
+      patchTab(id, { running: true, cancelRequested: false })
+      try {
+        const sessionId = await sessionFor(id)
+        // Stop may have been pressed while the session was still opening.
+        if (!sessionId || tabById(id)?.cancelRequested) return
+        const result = await api.sessions.explain(sessionId, sql, options)
+        if (result.kind === 'unconfirmed') {
+          set({ analyzePrompt: { tabId: id, sql, reason: result.reason } })
+          return
+        }
+        if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
+        show(result, sessionId)
+      } catch (error) {
+        // The call itself failed, so the session is gone; the next run opens a new one.
+        patchTab(id, { sessionId: null, transaction: false })
+        show({ kind: 'error', message: message(error), durationMs: 0, database: tab.database, transaction: false }, null)
+      } finally {
+        patchTab(id, { running: false, cancelRequested: false })
+      }
+    },
+
+    answerAnalyze(answer) {
+      const prompt = get().analyzePrompt
+      set({ analyzePrompt: null })
+      if (!prompt || !answer) return
+      const analyze = answer === 'measure'
+      void get().explain(prompt.tabId, [prompt.sql], { analyze, confirmed: analyze })
     },
 
     async applyView(id, view) {
