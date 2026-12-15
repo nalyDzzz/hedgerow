@@ -72,6 +72,29 @@ export async function withoutPasswords(
   return all.filter((ran) => safe.has(ran))
 }
 
+/** What the history asks of the rest of the app before it keeps a statement. */
+export interface HistoryGate {
+  /** False for a connection set to keep no history, and for one that no longer exists. */
+  keepsHistory(connectionId: string): boolean
+  driverOf(connectionId: string): DriverId | undefined
+  /** The driver's checks of statements, one for each, which say whether a statement carries a password. */
+  check(driver: DriverId, statements: string[]): Promise<StatementCheck[]>
+}
+
+/**
+ * Keeps statements that ran, except those of a connection that keeps no history and those that
+ * carry a password. Whether a connection keeps a history is asked again once the driver has
+ * answered: meanwhile the connection may have been deleted, and its history with it, or set to keep none.
+ */
+export async function recordRan(history: HistoryStore, statements: RanStatement[], gate: HistoryGate): Promise<void> {
+  if (!Array.isArray(statements)) throw new Error('There are no statements to keep.')
+  const keeps = (ran: RanStatement) => gate.keepsHistory(ran.connectionId)
+  const wanted = statements.map(ranStatement).filter(keeps)
+  if (wanted.length === 0) return
+  const safe = await withoutPasswords(wanted, (id) => gate.driverOf(id), (driver, sql) => gate.check(driver, sql))
+  history.record(safe.filter(keeps))
+}
+
 /** `search` as conditions on the statement: each word it holds has to be in it, in any case. */
 function searchTerms(search: string): { where: string; values: string[] } {
   const words = search.split(/\s+/).filter(Boolean)

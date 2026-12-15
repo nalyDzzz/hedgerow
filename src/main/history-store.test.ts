@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import type { RanStatement } from '@shared/api'
 import { drivers } from '../drivers'
-import { HISTORY_SIZE, HistoryStore, LONGEST_STATEMENT, withoutPasswords } from './history-store'
+import { HISTORY_SIZE, HistoryStore, LONGEST_STATEMENT, recordRan, withoutPasswords, type HistoryGate } from './history-store'
 
 function ran(sql: string, more: Partial<RanStatement> = {}): RanStatement {
   return { connectionId: 'local', database: 'shop', sql, durationMs: 1.5, failed: false, ...more }
@@ -182,5 +182,42 @@ describe('statements that carry a password', () => {
     await expect(withoutPasswords([ran('SELECT 1'), ran('SELECT 2')], driverOf, async () => [{}])).resolves.toMatchObject([
       { sql: 'SELECT 1' },
     ])
+  })
+})
+
+describe('keeping what ran', () => {
+  const mysql = (driver: string, statements: string[]) => drivers[driver as 'mysql'].checkStatements(statements)
+
+  function gate(keeping: Set<string>, check: HistoryGate['check'] = mysql): HistoryGate {
+    return { keepsHistory: (id) => keeping.has(id), driverOf: () => 'mysql', check }
+  }
+
+  it('keeps what a connection that keeps a history ran, without passwords', async () => {
+    const store = new HistoryStore(new DatabaseSync(':memory:'))
+    const statements = [ran('SELECT 1'), ran("SET PASSWORD = 'secret'"), ran('SELECT 2', { connectionId: 'quiet' })]
+    await recordRan(store, statements, gate(new Set(['local'])))
+    expect(sqlOf(store)).toEqual(['SELECT 1'])
+    expect(sqlOf(store, 'quiet')).toEqual([])
+  })
+
+  it('keeps nothing of a connection deleted, or set to keep none, while the driver was looking', async () => {
+    for (const change of ['deleted', 'set to keep none']) {
+      const store = new HistoryStore(new DatabaseSync(':memory:'))
+      const keeping = new Set(['local'])
+      let answer: ((checks: { password?: true }[]) => void) | null = null
+      const recording = recordRan(store, [ran('SELECT 1')], gate(keeping, () => new Promise((resolve) => (answer = resolve))))
+      await vi.waitFor(() => expect(answer).not.toBeNull())
+      keeping.delete('local')
+      if (change === 'deleted') store.clear('local')
+      answer!([{}])
+      await recording
+      expect(sqlOf(store), change).toEqual([])
+    }
+  })
+
+  it('asks the driver nothing when no connection keeps a history', async () => {
+    const check = vi.fn(mysql)
+    await recordRan(new HistoryStore(new DatabaseSync(':memory:')), [ran('SELECT 1')], gate(new Set(), check))
+    expect(check).not.toHaveBeenCalled()
   })
 })
