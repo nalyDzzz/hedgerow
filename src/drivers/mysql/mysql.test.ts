@@ -2341,4 +2341,151 @@ describe.skipIf(!port)('mysql driver', () => {
       expect(programs.map((program) => program.name)).toEqual(['refund_order'])
     })
   })
+
+  describe('importing rows from a file', () => {
+    const TABLE = `\`${DB}\`.\`imported\``
+    const target = { database: DB, table: 'imported' }
+    let importer: DriverSession
+
+    beforeAll(async () => {
+      importer = await mysqlDriver.connect({ ...params, database: DB })
+      await session.execute(
+        `CREATE TABLE imported (
+           id INT PRIMARY KEY,
+           name VARCHAR(20) NOT NULL,
+           price DECIMAL(30, 10),
+           raw VARBINARY(8),
+           doc JSON,
+           flag BIT(8),
+           made DATE,
+           note VARCHAR(20) DEFAULT 'none'
+         )`,
+        options,
+      )
+    })
+
+    afterAll(async () => {
+      await importer.close()
+    })
+
+    const begin = () => importer.execute('START TRANSACTION', options)
+    const stored = async () =>
+      rows(await session.execute(`SELECT id, name, price, raw, doc, flag, made, note FROM ${TABLE} ORDER BY id`, options)).rows
+    const clear = () => session.execute(`DELETE FROM ${TABLE}`, options)
+
+    it("adds rows in the session's transaction, each value read as its column's kind", async () => {
+      await begin()
+      const outcome = await importer.importRows({
+        table: target,
+        columns: ['id', 'name', 'price', 'raw', 'doc', 'flag', 'made'],
+        rows: [
+          ['1', 'Zoë, "naïve"\nline ☕', '12345678901234567890.1234567890', '0xbeef', '{"a": [1, 2.50]}', '5', '2026-01-02'],
+          ['2', '', null, null, null, null, null],
+        ],
+      })
+      expect(outcome).toEqual({ ok: true, inserted: 2 })
+      // Nobody else sees them until the transaction commits.
+      expect(await stored()).toEqual([])
+      await importer.execute('COMMIT', options)
+      expect(await stored()).toEqual([
+        [
+          1,
+          'Zoë, "naïve"\nline ☕',
+          '12345678901234567890.1234567890',
+          { type: 'binary', bytes: 2, preview: 'beef' },
+          '{"a": [1, 2.5]}',
+          5,
+          '2026-01-02',
+          'none',
+        ],
+        [2, '', null, null, null, null, null, 'none'],
+      ])
+      await clear()
+    })
+
+    it('takes back every row of a call when the table refuses one, and says which', async () => {
+      await begin()
+      expect(await importer.importRows({ table: target, columns: ['id', 'name'], rows: [['10', 'earlier']] })).toEqual({
+        ok: true,
+        inserted: 1,
+      })
+      const outcome = await importer.importRows({
+        table: target,
+        columns: ['id', 'name'],
+        rows: [['11', 'a'], ['12', 'b'], ['11', 'again'], ['13', 'c']],
+      })
+      expect(outcome).toMatchObject({ ok: false, row: 2, code: 'ER_DUP_ENTRY', message: expect.stringMatching(/Duplicate entry '11'/) })
+      // The earlier call's row is still in the transaction. None of the refused call's are.
+      expect(rows(await importer.execute(`SELECT id FROM ${TABLE} ORDER BY id`, options)).rows).toEqual([[10]])
+
+      const unreadable = await importer.importRows({
+        table: target,
+        columns: ['id', 'name', 'price'],
+        rows: [['14', 'ok', '1.5'], ['15', 'ok', 'twelve']],
+      })
+      expect(unreadable).toMatchObject({ ok: false, row: 1, message: expect.stringMatching(/twelve/) })
+      await importer.execute('ROLLBACK', options)
+      expect(await stored()).toEqual([])
+    })
+
+    it('takes a value the server had to change for a refusal, in a session that only warns', async () => {
+      await importer.execute("SET SESSION sql_mode = ''", options)
+      try {
+        await begin()
+        const outcome = await importer.importRows({
+          table: target,
+          columns: ['id', 'name'],
+          rows: [['20', 'fits'], ['21', 'x'.repeat(30)]],
+        })
+        expect(outcome).toMatchObject({ ok: false, row: 1, code: 'WARNING', message: expect.stringMatching(/name/) })
+        expect(rows(await importer.execute(`SELECT COUNT(*) FROM ${TABLE}`, options)).rows).toEqual([[0]])
+        await importer.execute('ROLLBACK', options)
+      } finally {
+        await importer.execute('SET SESSION sql_mode = DEFAULT', options)
+      }
+    })
+
+    it('refuses to start outside a transaction, or for a column the table does not have', async () => {
+      await expect(importer.importRows({ table: target, columns: ['id', 'name'], rows: [['30', 'x']] })).rejects.toMatchObject({
+        code: 'NO_TRANSACTION',
+      })
+      await begin()
+      await expect(importer.importRows({ table: target, columns: ['id', 'nope'], rows: [['30', 'x']] })).rejects.toMatchObject({
+        code: 'NO_SUCH_COLUMN',
+      })
+      await importer.execute('ROLLBACK', options)
+      expect(await stored()).toEqual([])
+    })
+
+    it('takes back the rows of a call that is stopped', async () => {
+      await session.execute('CREATE TABLE slow_import (n INT PRIMARY KEY, v INT)', options)
+      // A fifth of a second for each row, unless it is stopped.
+      await session.execute(
+        'CREATE TRIGGER slow_import_each BEFORE INSERT ON slow_import FOR EACH ROW SET NEW.v = SLEEP(0.2)',
+        options,
+      )
+      await begin()
+      const pending = importer.importRows({
+        table: { database: DB, table: 'slow_import' },
+        columns: ['n'],
+        rows: Array.from({ length: 40 }, (_, n) => [String(n)]),
+      })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      const started = Date.now()
+      await importer.cancel()
+      expect(await pending).toEqual({ ok: false, message: 'The import was stopped.', code: 'ER_QUERY_INTERRUPTED' })
+      expect(Date.now() - started).toBeLessThan(3_000)
+      expect(rows(await importer.execute('SELECT COUNT(*) FROM slow_import', options)).rows).toEqual([[0]])
+      await importer.execute('ROLLBACK', options)
+    })
+
+    it('says when the table cannot take rows back', async () => {
+      await session.execute('CREATE TABLE kept_rows (n INT) ENGINE = MyISAM', options)
+      expect(await importer.importWarnings({ database: DB, table: 'kept_rows' })).toEqual([
+        '`kept_rows` is a MyISAM table, and MyISAM cannot take rows back. If the import fails or is stopped part of the way, the rows added until then stay in the table.',
+      ])
+      expect(await importer.importWarnings(target)).toEqual([])
+      expect(await importer.importWarnings({ database: DB, table: 'not_there' })).toEqual([])
+    })
+  })
 })

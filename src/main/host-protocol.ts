@@ -12,6 +12,8 @@ import type {
   ProgramScript,
   ExplainOptions,
   ExplainResult,
+  ImportOutcome,
+  ImportRows,
   ParameterValue,
   RowCount,
   RowsAsSql,
@@ -57,6 +59,8 @@ export interface HostMethods {
   planSchemaChange(sessionId: string, change: SchemaChange): SchemaPlan
   programSource(sessionId: string, program: ProgramRef): ProgramScript
   programCall(sessionId: string, program: ProgramRef): ProgramScript
+  importRows(sessionId: string, request: ImportRows): ImportOutcome
+  importWarnings(sessionId: string, table: TableRef): string[]
   // These need no session: a driver reads statements without connecting.
   checkStatements(driver: DriverId, statements: string[]): StatementCheck[]
   findParameters(driver: DriverId, statements: string[], backslashEscapes: boolean): string[]
