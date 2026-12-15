@@ -15,9 +15,17 @@ export interface EveryRowStatement {
   change: EveryRowChange
 }
 
+/**
+ * What statements are checked for: to run them, or to show the plan of one, as
+ * Explain does without running it and Explain Analyze does by running it.
+ */
+export type RunPurpose = 'run' | 'explain' | 'analyze'
+
 /** The values for the parameters of statements, as they will be written in. */
 export interface ParametersQuestion {
   kind: 'parameters'
+  /** What the statements are for once the values are in. */
+  purpose: RunPurpose
   /** The name of the connection the statements would run on. */
   connection: string
   /** The database the tab is in. */
@@ -95,6 +103,8 @@ export function fillIn(question: ParametersQuestion, values: Record<string, Para
 /** What a check is given: the statements as the checks before it left them, and where they would run. */
 export interface PendingRun {
   tabId: string
+  /** Left out, they are to run. */
+  purpose?: RunPurpose
   driver: DriverId
   /** The name of the connection they would run on. */
   connection: string
@@ -108,7 +118,11 @@ export interface PendingRun {
   remember(values: Record<string, ParameterValue>): void
 }
 
-/** One check before running. Gives the statements to hand on, or null to run nothing. */
+/**
+ * One check before running. Gives the statements to hand on, or null to run
+ * nothing. It hands on one statement for each it was given, in the same order,
+ * so that each statement sent can be told which one was written.
+ */
 type Check = (run: PendingRun) => Promise<string[] | null>
 
 /**
@@ -121,6 +135,7 @@ const fillInParameters: Check = async (run) => {
   if (names.length === 0) return run.statements
   const answer = await ask<FilledParameters>({
     kind: 'parameters',
+    purpose: run.purpose ?? 'run',
     connection: run.connection,
     database: run.database,
     driver: run.driver,
@@ -134,8 +149,13 @@ const fillInParameters: Check = async (run) => {
   return answer.statements
 }
 
-/** Asks before statements that would change every row of a table. A batch is asked about once, for all of them. */
+/**
+ * Asks before statements that would change every row of a table. A batch is asked about once, for all of them.
+ * Not for a plan: Explain runs nothing, and Explain Analyze asks a question of its own before it runs a
+ * statement that does more than read. One question is enough.
+ */
 const askAboutEveryRow: Check = async (run) => {
+  if ((run.purpose ?? 'run') !== 'run') return run.statements
   const checks = await window.api.drivers.checkStatements(run.driver, run.statements)
   const statements = run.statements.flatMap((sql, index): EveryRowStatement[] => {
     const change = checks[index]?.everyRow
@@ -176,6 +196,7 @@ export async function checkBeforeRunning(run: PendingRun): Promise<string[] | nu
     for (const check of CHECKS) {
       const next = await check({ ...run, statements })
       if (!next) return null
+      if (next.length !== statements.length) throw new Error('A check gave back a different number of statements.')
       statements = next
     }
     return statements

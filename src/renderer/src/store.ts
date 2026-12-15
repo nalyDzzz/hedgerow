@@ -19,7 +19,7 @@ import type {
   TableView,
   ViewChange,
 } from '@shared/driver'
-import { checkBeforeRunning } from './before-run'
+import { checkBeforeRunning, type RunPurpose } from './before-run'
 import { SYSTEM_DATABASES, nodeKey } from './lib/find-in-tree'
 import { plainNumber } from './lib/format'
 import { lastQueryNumber } from './lib/kept-tabs'
@@ -248,7 +248,10 @@ export interface DiscardPrompt {
 /** Asked before Explain Analyze runs a statement that does more than read, since measuring it runs it. */
 export interface AnalyzePrompt {
   tabId: string
+  /** The statement to measure, with the values of its parameters written in. */
   sql: string
+  /** The same statement as it was written, with its parameters. What the history keeps. */
+  written: string
   /** Why it needs a yes, as the driver says it. */
   reason: string
 }
@@ -403,10 +406,11 @@ const schemaReads = new Map<string, string>()
 /** Shows a statement the app wrote in a tab's editor. Set by the editor, which the store knows nothing else about. */
 let showInEditor: (tabId: string, sql: string) => void = () => {}
 /**
- * Statements the checks before running handed back, which `run` sends as they are.
- * Each is a list made for the purpose, so no caller of `run` can hold one.
+ * Statements the checks before running handed back, which `run` and `explain` send as they
+ * are, each with the statements as they were written: one for each, with their parameters,
+ * which is what the history keeps. Each list is made for the purpose, so no caller can hold one.
  */
-const checked = new WeakSet<string[]>()
+const checked = new WeakMap<string[], string[]>()
 
 /**
  * Registers the editor to be told, at that moment, when the app has written a
@@ -433,8 +437,17 @@ function stringReading(
  * as soon as it is done: the history is in the order statements finished, whichever tab ran
  * them. `database` is where it ran. A table's own statement, as its tab was opened with it,
  * is not something to look for there.
+ *
+ * `sql` is the statement as it was written, with its parameters such as `${customer}`:
+ * the values they ran with are never kept. With `explainAnalyze`, Explain Analyze ran it.
  */
-function remember(tab: Tab, database: string | null, sql: string, result: StatementResult): void {
+function remember(
+  tab: Tab,
+  database: string | null,
+  sql: string,
+  result: Pick<StatementResult | ExplainedResult, 'kind' | 'durationMs' | 'database'>,
+  explainAnalyze = false,
+): void {
   if (tab.table) return
   const ran: RanStatement = {
     connectionId: tab.connectionId,
@@ -442,6 +455,7 @@ function remember(tab: Tab, database: string | null, sql: string, result: Statem
     sql,
     durationMs: result.durationMs,
     failed: result.kind === 'error',
+    ...(explainAnalyze ? { explainAnalyze } : {}),
   }
   void api.history.record([ran]).catch(() => {})
 }
@@ -674,17 +688,23 @@ export const useStore = create<State>()((set, get) => {
   }
 
   /**
-   * Takes statements through the checks in `before-run.ts`, as `run` does with
-   * any it is given, and gives back the ones to send. Null when nothing is to
-   * run. When the checks cannot be made, nothing runs either, and the tab says
-   * why where its results go.
+   * Takes statements through the checks in `before-run.ts`, as `run` and `explain`
+   * do with any they are given, and gives back the ones to send. Null when nothing
+   * is to run. When the checks cannot be made, nothing runs either, and the tab says
+   * why: with `refused` where the plan goes, and otherwise where its results go.
    */
-  const checkFirst = async (tab: Tab, statements: string[]): Promise<string[] | null> => {
+  const checkFirst = async (
+    tab: Tab,
+    statements: string[],
+    purpose: RunPurpose = 'run',
+    refused?: (message: string) => void,
+  ): Promise<string[] | null> => {
     const connection = get().connections.find((each) => each.id === tab.connectionId)
     try {
       if (!connection) throw new Error('Its connection is no longer saved.')
       const ready = await checkBeforeRunning({
         tabId: tab.id,
+        purpose,
         driver: connection.driver,
         connection: connection.name,
         database: tab.database,
@@ -695,11 +715,15 @@ export const useStore = create<State>()((set, get) => {
       })
       if (!ready) return null
       const copy = [...ready]
-      checked.add(copy)
+      checked.set(copy, [...statements])
       return copy
     } catch (error) {
       const latest = tabById(tab.id)
       if (!latest) return null
+      if (refused) {
+        refused(`Nothing was run, because the statement could not be checked first. ${message(error)}`)
+        return null
+      }
       const report = () =>
         patchTab(tab.id, (now) => ({
           results: [
@@ -1131,7 +1155,8 @@ export const useStore = create<State>()((set, get) => {
       const tab = tabById(id)
       if (!tab || tab.running || statements.length === 0) return
       // Nothing is sent before the checks have let the statements through, and they may hand back others to send.
-      if (!checked.has(statements)) {
+      const written = checked.get(statements)
+      if (!written) {
         const ready = await checkFirst(tab, statements)
         if (ready) await get().run(id, ready)
         return
@@ -1140,21 +1165,22 @@ export const useStore = create<State>()((set, get) => {
       if (askBeforeDiscarding(tab, 'run', () => void get().run(id, statements))) return
       patchTab(id, { running: true, cancelRequested: false, results: [], activeResult: 0, selected: null })
 
-      let current = statements[0]
+      let current = 0
       // Where the next statement runs, for the history. A USE moves it.
       let database = tab.database
       try {
         const sessionId = await sessionFor(id)
         if (!sessionId) return
 
-        for (const sql of statements) {
+        for (const [index, sql] of statements.entries()) {
           // Stop may have been pressed while the session was still opening.
           if (tabById(id)?.cancelRequested) break
-          current = sql
+          current = index
           const result = await api.sessions.execute(sessionId, sql, { rowLimit: tab.rowLimit })
           // The result says that the connection was lost. The next run opens another.
           if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
-          remember(tab, database, sql, result)
+          // As it was written: the values of its parameters are not kept.
+          remember(tab, database, written[index], result)
           database = result.database
           patchTab(id, (latest) => ({
             results: [...latest.results, { id: ++resultCounter, sql, result }],
@@ -1167,13 +1193,7 @@ export const useStore = create<State>()((set, get) => {
           if (result.kind === 'error' || tabById(id)?.cancelRequested) break
         }
       } catch (error) {
-        remember(tab, database, current, {
-          kind: 'error',
-          message: message(error),
-          durationMs: 0,
-          database: null,
-          transaction: false,
-        })
+        remember(tab, database, written[current], { kind: 'error', durationMs: 0, database: null })
         // The call itself failed, so the session is gone; the next run opens a new one.
         patchTab(id, (latest) => ({
           sessionId: null,
@@ -1182,7 +1202,7 @@ export const useStore = create<State>()((set, get) => {
             ...latest.results,
             {
               id: ++resultCounter,
-              sql: current,
+              sql: statements[current],
               result: {
                 kind: 'error',
                 message: message(error),
@@ -1330,12 +1350,21 @@ export const useStore = create<State>()((set, get) => {
             ...stringReading(result),
           }
         })
+      const fail = (said: string) =>
+        show({ kind: 'error', message: said, durationMs: 0, database: tab.database, transaction: tab.transaction }, null)
 
       if (statements.length > 1) {
-        const said =
+        fail(
           `The selection holds ${statements.length} statements, and a plan is for one. Select one of them, or put ` +
-          'the cursor in it and select nothing.'
-        show({ kind: 'error', message: said, durationMs: 0, database: tab.database, transaction: tab.transaction }, null)
+            'the cursor in it and select nothing.',
+        )
+        return
+      }
+      // Its parameters are asked for first, as Run asks for them. The history keeps it as it was written.
+      const written = checked.get(statements)?.[0]
+      if (written === undefined) {
+        const ready = await checkFirst(tab, statements, options.analyze ? 'analyze' : 'explain', fail)
+        if (ready) await get().explain(id, ready, options)
         return
       }
 
@@ -1346,12 +1375,15 @@ export const useStore = create<State>()((set, get) => {
         if (!sessionId || tabById(id)?.cancelRequested) return
         const result = await api.sessions.explain(sessionId, sql, options)
         if (result.kind === 'unconfirmed') {
-          set({ analyzePrompt: { tabId: id, sql, reason: result.reason } })
+          set({ analyzePrompt: { tabId: id, sql, written, reason: result.reason } })
           return
         }
         if (result.kind === 'error' && result.connectionLost) forgetSession(id, sessionId)
+        // Explain Analyze ran the statement, so it goes into the history. A plain Explain ran nothing.
+        if (options.analyze) remember(tab, tab.database, written, result, true)
         show(result, sessionId)
       } catch (error) {
+        if (options.analyze) remember(tab, tab.database, written, { kind: 'error', durationMs: 0, database: null }, true)
         // The call itself failed, so the session is gone; the next run opens a new one.
         patchTab(id, { sessionId: null, transaction: false })
         show({ kind: 'error', message: message(error), durationMs: 0, database: tab.database, transaction: false }, null)
@@ -1365,7 +1397,10 @@ export const useStore = create<State>()((set, get) => {
       set({ analyzePrompt: null })
       if (!prompt || !answer) return
       const analyze = answer === 'measure'
-      void get().explain(prompt.tabId, [prompt.sql], { analyze, confirmed: analyze })
+      // Its parameters were filled in before it was asked about, and are not asked for again.
+      const statements = [prompt.sql]
+      checked.set(statements, [prompt.written])
+      void get().explain(prompt.tabId, statements, { analyze, confirmed: analyze })
     },
 
     async applyView(id, view) {
