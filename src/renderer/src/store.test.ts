@@ -97,7 +97,7 @@ const { api, server } = vi.hoisted(() => {
       }),
     },
   }
-  Object.assign(globalThis, { window: { api } })
+  Object.assign(globalThis, { window: { api, addEventListener: vi.fn() } })
   return { api, server }
 })
 
@@ -224,6 +224,20 @@ describe('manual commit mode', () => {
     expect(tab()).toMatchObject({ sessionId: null, transaction: false, autocommit: true })
     await store().run(id, ['SELECT 1'])
     expect(steps()).toEqual(['manual'])
+  })
+
+  it('closes a session disconnected while manual mode was being set up', async () => {
+    const id = openTab()
+    await store().setCommitMode(id, true)
+    api.sessions.transaction.mockImplementationOnce(async () => {
+      const { hasPassword: _hasPassword, ...input } = connection
+      await store().saveConnection({ ...input, readOnly: true })
+      return { kind: 'ok', durationMs: 0, affectedRows: 0, database: 'shop', transaction: false, autocommit: false, backslashEscapes: true }
+    })
+    await store().run(id, ['UPDATE people SET name = 1'])
+    expect(api.sessions.execute).not.toHaveBeenCalled()
+    expect(tab()).toMatchObject({ sessionId: null, autocommit: true })
+    expect(server.sessions.size).toBe(0)
   })
 
   it('opens a session committing by itself for a tab left in manual mode on a connection now read-only', async () => {
