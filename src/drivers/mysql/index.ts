@@ -27,6 +27,7 @@ import type {
   SaveResult,
   SchemaChange,
   SchemaPlan,
+  StatementCheck,
   StatementResult,
   TableDesign,
   TableInfo,
@@ -40,6 +41,7 @@ import { parseCreateTable, renamesColumns, schemaPlan } from './ddl'
 import { PROGRAM_WORD, callScript, definerOf, eventSchedule, quoteProgram, sourceScript, type SourceContext } from './programs'
 import {
   changedView,
+  changesEveryRow,
   editStatements,
   givesNameAway,
   isEditStatement,
@@ -1589,5 +1591,12 @@ export const mysqlDriver: Driver = {
       connection.destroy()
       throw describeError(error as MysqlError, params)
     }
+  },
+
+  async checkStatements(statements: string[]): Promise<StatementCheck[]> {
+    return statements.map((sql) => {
+      const everyRow = changesEveryRow(sql)
+      return everyRow ? { everyRow } : {}
+    })
   },
 }

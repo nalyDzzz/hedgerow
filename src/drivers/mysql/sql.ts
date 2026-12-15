@@ -6,6 +6,7 @@ import type {
   CellChange,
   CellValue,
   EditRequest,
+  EveryRowChange,
   ResultColumn,
   TableRef,
   TableView,
@@ -596,4 +597,459 @@ export function pagedQuery(sql: string, offset: number, count: number): string |
   })
   // On a line of its own, so that a comment at the end of the query ends before it.
   return plain ? `${body}\nLIMIT ${Math.floor(offset)}, ${Math.floor(count)}` : null
+}
+
+/** A value worked out without reading a row. SQL's NULL is null. */
+type Constant = number | string | null
+
+/** How MySQL reads a value as a condition: true, false, or NULL, which is neither. Undefined when it is not a constant. */
+function truth(value: Constant | undefined): boolean | null | undefined {
+  if (value === undefined || value === null) return value
+  if (typeof value === 'number') return value !== 0
+  // Text is read as the number it starts with, and as 0 when it starts with none.
+  const number = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i.exec(value)
+  return number ? Number(number[0]) !== 0 : false
+}
+
+function fromTruth(value: boolean | null | undefined): Constant | undefined {
+  return value === undefined || value === null ? value : value ? 1 : 0
+}
+
+/** Compares two constants as MySQL would, where that does not depend on anything but them. */
+function compare(left: Constant | undefined, operator: string, right: Constant | undefined): Constant | undefined {
+  if (left === undefined || right === undefined) return undefined
+  if (left === null || right === null) return operator === '<=>' ? fromTruth(left === right) : null
+  if (typeof left !== typeof right) return undefined
+  if (typeof left === 'string') {
+    // How text compares depends on its collation. Only the same text is sure to be equal.
+    if (left !== right) return undefined
+    return fromTruth(['=', '<=>', '<=', '>='].includes(operator))
+  }
+  const [l, r] = [left, right as number]
+  const result =
+    operator === '<' ? l < r : operator === '>' ? l > r : operator === '<=' ? l <= r : operator === '>=' ? l >= r : operator === '<>' || operator === '!=' ? l !== r : l === r
+  return fromTruth(result)
+}
+
+const COMPARISONS = ['<=>', '<>', '!=', '<=', '>=', '=', '<', '>']
+
+/**
+ * The value of an expression that is made only of constants, such as `1`,
+ * `TRUE`, `1 = 1` or `'a' = 'a'`, joined by AND, OR, XOR and NOT. Undefined
+ * for anything that reads a column, calls a function or is not understood
+ * here: such an expression is taken to depend on the row. An OR is true when
+ * one side is, whatever the other side is.
+ */
+function constantOf(list: Token[]): Constant | undefined {
+  const { closing } = tokenTests(list)
+  let at = 0
+  const symbol = (text: string, ahead = 0) => list[at + ahead]?.kind === 'symbol' && list[at + ahead].text === text
+  const word = (...texts: string[]) => list[at]?.kind === 'word' && texts.includes(list[at].text.toUpperCase())
+  const wordAhead = (ahead: number, ...texts: string[]) =>
+    list[at + ahead]?.kind === 'word' && texts.includes(list[at + ahead].text.toUpperCase())
+
+  const negate = (value: Constant | undefined) => {
+    const holds = truth(value)
+    return holds === undefined || holds === null ? holds : fromTruth(!holds)
+  }
+
+  /** A name, `db`.`table`.`column` or less, which reads the row. */
+  const pastName = () => {
+    at += 1
+    while (symbol('.') && list[at + 1] && list[at + 1].kind !== 'symbol' && list[at + 1].kind !== 'string') at += 2
+  }
+
+  const operand = (): Constant | undefined => {
+    const token = list[at]
+    if (!token) return undefined
+    if (token.kind === 'string' || token.kind === 'text') {
+      // Text in double quotes is text, unless ANSI_QUOTES makes it a name. Then it reads the row, but is
+      // compared with itself all the same. Strings written one after the other are one string.
+      let text = ''
+      while (list[at]?.kind === 'string' || list[at]?.kind === 'text') text += list[at++].text
+      return text
+    }
+    if (token.kind === 'name') {
+      pastName()
+      return undefined
+    }
+    if (token.kind === 'symbol') {
+      at += 1
+      if (token.text === '(') {
+        const end = closing(at - 1)
+        const inside = constantOf(list.slice(at, end))
+        at = end + 1
+        return inside
+      }
+      if (token.text === '-' || token.text === '+') {
+        const value = operand()
+        return typeof value === 'number' ? (token.text === '-' ? -value : value) : undefined
+      }
+      if (token.text === '!') return negate(operand())
+      if (token.text === '.' && list[at]?.kind === 'word' && /^\d+$/.test(list[at].text)) return Number(`.${list[at++].text}`)
+      if (token.text === '@') {
+        // A variable, set by another statement, so not known here.
+        if (symbol('@')) at += 1
+        if (list[at] && list[at].kind !== 'symbol') pastName()
+      }
+      return undefined
+    }
+    const upper = token.text.toUpperCase()
+    if (/^\d+(?:e\d+)?$/i.test(token.text)) {
+      at += 1
+      // 1.5 is three tokens: 1, the point and 5.
+      if (symbol('.') && list[at + 1]?.kind === 'word' && /^\d*(?:e\d+)?$/i.test(list[at + 1].text)) {
+        at += 2
+        return Number(`${token.text}.${list[at - 1].text}`)
+      }
+      return Number(token.text)
+    }
+    if (upper === 'TRUE' || upper === 'FALSE' || upper === 'NULL') {
+      at += 1
+      return upper === 'TRUE' ? 1 : upper === 'FALSE' ? 0 : null
+    }
+    if (upper === 'CASE') {
+      // Its branches may read the row. Passed over, down to its END.
+      let depth = 0
+      for (; at < list.length; at++) {
+        if (wordAhead(0, 'CASE')) depth += 1
+        else if (wordAhead(0, 'END') && --depth === 0) break
+      }
+      at += 1
+      return undefined
+    }
+    if (symbol('(', 1)) {
+      // A function, or EXISTS, which may read the row and may not give the same answer twice.
+      at = closing(at + 1) + 1
+      return undefined
+    }
+    if (list[at + 1]?.kind === 'string') {
+      // A string with something before it that says how to read it: _utf8mb4'a', X'0A', DATE '2026-01-01'.
+      at += 2
+      return undefined
+    }
+    pastName()
+    return undefined
+  }
+
+  /** Arithmetic and bits bind tighter than a comparison. None of it is worked out here. */
+  const term = (): Constant | undefined => {
+    let value = operand()
+    for (;;) {
+      if ((symbol('|') && symbol('|', 1)) || (symbol('&') && symbol('&', 1))) return value
+      if (symbol('-') && symbol('>', 1)) at += symbol('>', 2) ? 3 : 2
+      else if ((symbol('<') && symbol('<', 1)) || (symbol('>') && symbol('>', 1))) at += 2
+      else if (['+', '-', '*', '/', '%', '^', '|', '&'].some((char) => symbol(char)) || word('DIV', 'MOD')) at += 1
+      else return value
+      operand()
+      value = undefined
+    }
+  }
+
+  const comparison = (): Constant | undefined => {
+    let left = term()
+    for (;;) {
+      const operator = COMPARISONS.find((each) => [...each].every((char, index) => symbol(char, index)))
+      if (operator) {
+        at += operator.length
+        left = compare(left, operator, term())
+        continue
+      }
+      if (word('IS')) {
+        at += 1
+        const not = word('NOT')
+        if (not) at += 1
+        const holds = truth(left)
+        let result: boolean | undefined
+        if (word('NULL')) result = left === undefined ? undefined : left === null
+        else if (word('TRUE')) result = holds === undefined ? undefined : holds === true
+        else if (word('FALSE')) result = holds === undefined ? undefined : holds === false
+        else if (word('UNKNOWN')) result = holds === undefined ? undefined : holds === null
+        else return undefined
+        at += 1
+        left = result === undefined ? undefined : fromTruth(not ? !result : result)
+        continue
+      }
+      // The rest of what compares is not worked out here: [NOT] LIKE, IN, BETWEEN, REGEXP, SOUNDS LIKE, MEMBER OF.
+      const not = wordAhead(0, 'NOT') ? 1 : 0
+      if (wordAhead(not, 'LIKE', 'REGEXP', 'RLIKE', 'IN')) {
+        at += not + 1
+        term()
+        if (word('ESCAPE')) {
+          at += 1
+          term()
+        }
+      } else if (wordAhead(not, 'BETWEEN')) {
+        at += not + 1
+        term()
+        if (word('AND')) at += 1
+        term()
+      } else if (word('SOUNDS') && wordAhead(1, 'LIKE')) {
+        at += 2
+        term()
+      } else if (word('MEMBER') && wordAhead(1, 'OF')) {
+        at += 2
+        term()
+      } else {
+        return left
+      }
+      left = undefined
+    }
+  }
+
+  const not = (): Constant | undefined => {
+    if (!word('NOT')) return comparison()
+    at += 1
+    return negate(not())
+  }
+
+  const and = (): Constant | undefined => {
+    let left = not()
+    while (word('AND') || (symbol('&') && symbol('&', 1))) {
+      at += word('AND') ? 1 : 2
+      const [a, b] = [truth(left), truth(not())]
+      left = fromTruth(a === false || b === false ? false : a === undefined || b === undefined ? undefined : a === null || b === null ? null : true)
+    }
+    return left
+  }
+
+  const xor = (): Constant | undefined => {
+    let left = and()
+    while (word('XOR')) {
+      at += 1
+      const [a, b] = [truth(left), truth(and())]
+      left = fromTruth(a === undefined || b === undefined ? undefined : a === null || b === null ? null : a !== b)
+    }
+    return left
+  }
+
+  const or = (): Constant | undefined => {
+    let left = xor()
+    while (word('OR') || (symbol('|') && symbol('|', 1))) {
+      at += word('OR') ? 1 : 2
+      const [a, b] = [truth(left), truth(xor())]
+      left = fromTruth(a === true || b === true ? true : a === undefined || b === undefined ? undefined : a === null || b === null ? null : false)
+    }
+    return left
+  }
+
+  const value = or()
+  // Anything left over was not understood, and may change the meaning of what was.
+  return at === list.length ? value : undefined
+}
+
+/** A table in the table references of a statement, and the name it goes by there: its alias, or its own name. */
+interface Reference {
+  /** As the statement names it, without quotes: `shop.orders`, or `orders`. */
+  name: string
+  alias: string
+}
+
+/** Words that can follow a table in a list of table references and are not its alias. */
+const NOT_ALIASES = new Set([
+  'JOIN',
+  'INNER',
+  'CROSS',
+  'LEFT',
+  'RIGHT',
+  'NATURAL',
+  'OUTER',
+  'STRAIGHT_JOIN',
+  'ON',
+  'USING',
+  'SET',
+  'WHERE',
+  'PARTITION',
+  'USE',
+  'IGNORE',
+  'FORCE',
+  'ORDER',
+  'LIMIT',
+  'FROM',
+])
+
+/** A name written in one part or more, `shop`.`orders` or orders, that starts at `at`. */
+function qualifiedName(list: Token[], at: number): { name: string; end: number } | null {
+  const isPart = (index: number) => list[index] !== undefined && list[index].kind !== 'symbol' && list[index].kind !== 'string'
+  if (!isPart(at)) return null
+  const parts = [list[at].text]
+  let end = at + 1
+  while (list[end]?.kind === 'symbol' && list[end].text === '.' && isPart(end + 1)) {
+    parts.push(list[end + 1].text)
+    end += 2
+  }
+  return { name: parts.join('.'), end }
+}
+
+/** The tables in table references, as they follow UPDATE or FROM, from `from` up to `to`. A subquery is no table. */
+function tableReferences(list: Token[], from: number, to: number): Reference[] {
+  const { symbol, word, closing } = tokenTests(list)
+  const found: Reference[] = []
+  // True where a table can start: at the start, after a comma, and after a JOIN.
+  let expected = true
+  let at = from
+  while (at < to) {
+    if (symbol(at, '(')) {
+      let first = at
+      while (symbol(first, '(')) first += 1
+      if (expected && !word(first, 'SELECT', 'WITH', 'TABLE', 'VALUES')) {
+        // Brackets that only group joined tables.
+        at += 1
+        continue
+      }
+      // A subquery, a condition or a list of columns.
+      at = closing(at) + 1
+      expected = false
+      continue
+    }
+    const named = expected ? qualifiedName(list, at) : null
+    if (named && !word(at, 'LATERAL')) {
+      at = named.end
+      let alias = named.name.split('.').at(-1)!
+      if (word(at, 'AS')) at += 1
+      const next = list[at]
+      if (next && next.kind !== 'symbol' && next.kind !== 'string' && !(next.kind === 'word' && NOT_ALIASES.has(next.text.toUpperCase()))) {
+        alias = next.text
+        at += 1
+      }
+      found.push({ name: named.name, alias })
+      expected = false
+      continue
+    }
+    // An index hint can say FOR JOIN. No table follows that.
+    expected = symbol(at, ',') || (word(at, 'JOIN', 'STRAIGHT_JOIN') && !word(at - 1, 'FOR'))
+    at += 1
+  }
+  return found
+}
+
+/** The table a name in a statement stands for: one of its references, by alias or by name. */
+function referredTo(references: Reference[], name: string): string {
+  const wanted = name.toLowerCase()
+  const found =
+    references.find((each) => each.alias.toLowerCase() === wanted) ??
+    references.find((each) => each.name.toLowerCase() === wanted)
+  return found?.name ?? name
+}
+
+/** Where in a statement the first of `words` is from `from` on, outside brackets, or -1. */
+function firstOutsideBrackets(list: Token[], from: number, ...words: string[]): number {
+  const { symbol, word } = tokenTests(list)
+  let depth = 0
+  for (let at = from; at < list.length; at++) {
+    if (symbol(at, '(')) depth += 1
+    else if (symbol(at, ')')) depth -= 1
+    else if (depth === 0 && word(at, ...words)) return at
+  }
+  return -1
+}
+
+/** What `changesEveryRow` finds in one reading of a statement. */
+function everyRowIn(all: Token[]): EveryRowChange | null {
+  let list = all
+  // EXPLAIN ANALYZE runs the statement it explains, a multi-table UPDATE or DELETE among them.
+  const explain = tokenTests(all)
+  if (explain.word(0, 'EXPLAIN', 'DESCRIBE', 'DESC') && explain.word(1, 'ANALYZE')) {
+    list = all.slice(explain.word(2, 'FORMAT') ? 5 : 2)
+  }
+  const { symbol, word, closing } = tokenTests(list)
+  let at = mainPart(list)
+  if (at < 0) return null
+
+  if (word(at, 'TRUNCATE')) {
+    at += word(at + 1, 'TABLE') ? 2 : 1
+    const named = qualifiedName(list, at)
+    if (!named) return null
+    return { tables: [named.name], deletes: true, reason: 'TRUNCATE empties the table at once, and cannot be rolled back.' }
+  }
+
+  const deletes = word(at, 'DELETE')
+  if (!deletes && !word(at, 'UPDATE')) return null
+  at += 1
+  while (word(at, 'LOW_PRIORITY', 'QUICK', 'IGNORE')) at += 1
+
+  /** The names of the tables a multi-table DELETE deletes from, as it lists them: `a`, `shop.b`, `c.*`. */
+  const targetsBetween = (from: number, to: number): string[] => {
+    const names: string[] = []
+    for (let index = from; index < to; index++) {
+      const named = qualifiedName(list, index)
+      if (!named) continue
+      names.push(named.name)
+      index = named.end
+      if (symbol(index, '.') && symbol(index + 1, '*')) index += 1
+    }
+    return names
+  }
+
+  let references: Reference[]
+  /** Names of the tables whose rows change. Each is a table, an alias or a name a reference goes by. */
+  let targets: string[]
+  /** Where what follows the tables starts: SET, WHERE, ORDER BY or LIMIT. */
+  let after: number
+  if (deletes) {
+    const from = word(at, 'FROM') ? at : firstOutsideBrackets(list, at, 'FROM')
+    if (from < 0) return null
+    const using = from === at ? firstOutsideBrackets(list, from + 1, 'USING', 'WHERE') : -1
+    const start = using >= 0 && word(using, 'USING') ? using + 1 : from + 1
+    after = firstOutsideBrackets(list, start, 'WHERE', 'ORDER', 'LIMIT')
+    references = tableReferences(list, start, after < 0 ? list.length : after)
+    // DELETE a FROM a JOIN b, and DELETE FROM a USING a JOIN b, name the tables they delete from first.
+    targets = from > at ? targetsBetween(at, from) : start > from + 1 ? targetsBetween(from + 1, start - 1) : references.map((each) => each.name)
+  } else {
+    after = firstOutsideBrackets(list, at, 'SET')
+    if (after < 0) return null
+    references = tableReferences(list, at, after)
+    // With several tables, the ones whose columns SET names are the ones that change. A column named
+    // without its table could be in any of them.
+    const assigned: string[] = []
+    let start = after + 1
+    for (let index = start; index < list.length; index++) {
+      if (index === start) {
+        const named = qualifiedName(list, index)
+        assigned.push(named && named.name.includes('.') ? named.name.slice(0, named.name.lastIndexOf('.')) : '')
+      }
+      if (symbol(index, '(')) index = closing(index)
+      else if (symbol(index, ',')) start = index + 1
+      else if (word(index, 'WHERE', 'ORDER', 'LIMIT')) break
+    }
+    targets = references.length > 1 && !assigned.includes('') ? assigned : references.map((each) => each.name)
+  }
+  if (references.length === 0) return null
+
+  const several = references.length > 1
+  const where = firstOutsideBrackets(list, after < 0 ? at : after, 'WHERE')
+  const limited = !several && firstOutsideBrackets(list, after < 0 ? at : after, 'LIMIT') >= 0
+  let reason: string
+  if (where < 0) {
+    reason = several ? 'It has no WHERE, so it reaches every row the join finds.' : limited ? 'It has no WHERE, only a LIMIT on how many rows.' : 'It has no WHERE.'
+  } else {
+    const end = firstOutsideBrackets(list, where + 1, 'ORDER', 'LIMIT')
+    if (truth(constantOf(list.slice(where + 1, end < 0 ? list.length : end))) !== true) return null
+    reason = several
+      ? 'Its WHERE holds for every row the join finds.'
+      : limited
+        ? 'Its WHERE holds for every row, and only a LIMIT says how many.'
+        : 'Its WHERE holds for every row.'
+  }
+  const tables = [...new Set(targets.map((name) => referredTo(references, name)))]
+  return { tables, deletes, reason }
+}
+
+/**
+ * What an UPDATE or DELETE changes when nothing in it narrows down the rows:
+ * it has no WHERE, or one that holds for every row, such as WHERE 1 or
+ * WHERE TRUE. A TRUNCATE too. Null for any other statement.
+ *
+ * The statement is read every way the server may read it, and found to reach
+ * every row if any of them does: a quote that only one way of reading strings
+ * closes could hide a WHERE, and so could a `/*!` comment for a newer server.
+ */
+export function changesEveryRow(sql: string): EveryRowChange | null {
+  // Nearly no statement has one of these words, and a long one is not worth taking apart to find that out.
+  if (!/update|delete|truncate/i.test(sql)) return null
+  for (const list of readings(sql)) {
+    const found = everyRowIn(list)
+    if (found) return found
+  }
+  return null
 }

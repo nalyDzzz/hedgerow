@@ -15,6 +15,7 @@ import type {
   SaveResult,
   SchemaChange,
   SchemaPlan,
+  StatementCheck,
   StatementResult,
   TableDesign,
   TableRef,
@@ -194,6 +195,11 @@ export interface AppApi {
     /** The statements that run a procedure or a function, with a placeholder for each value. Nothing is run. */
     programCall(sessionId: string, program: ProgramRef): Promise<ProgramScript>
   }
+  /** What a driver can say without a connection. */
+  drivers: {
+    /** What the app asks about before it runs each statement. Nothing is run, and nothing is connected to. */
+    checkStatements(driver: DriverId, statements: string[]): Promise<StatementCheck[]>
+  }
   updates: {
     /** The version that is running. */
     current(): Promise<string>
@@ -273,6 +279,7 @@ export const API_CHANNELS = [
   'sessions:planSchemaChange',
   'sessions:programSource',
   'sessions:programCall',
+  'drivers:checkStatements',
   'updates:current',
   'updates:check',
   'updates:download',

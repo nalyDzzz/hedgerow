@@ -4,6 +4,7 @@ import type { EditRequest, ResultColumn } from '@shared/driver'
 import {
   andCondition,
   changedView,
+  changesEveryRow,
   columnTest,
   editStatements,
   givesNameAway,
@@ -648,5 +649,142 @@ describe('a LIMIT for a later page', () => {
   it('is left out when a backslash decides whether a word is in a string', () => {
     // Read with backslash escapes, the string runs on and hides the LIMIT; read without, it does not.
     expect(pagedQuery("SELECT 'a\\' LIMIT 5 -- '", 10, 11)).toBeNull()
+  })
+})
+
+describe('a statement that changes every row of a table', () => {
+  const tablesOf = (sql: string) => changesEveryRow(sql)?.tables ?? null
+
+  it('is an UPDATE or a DELETE with no WHERE', () => {
+    expect(changesEveryRow('DELETE FROM t')).toEqual({ tables: ['t'], deletes: true, reason: 'It has no WHERE.' })
+    expect(changesEveryRow('UPDATE t SET a = 1')).toEqual({ tables: ['t'], deletes: false, reason: 'It has no WHERE.' })
+    expect(tablesOf('update `shop`.`order lines` set qty = qty + 1;')).toEqual(['shop.order lines'])
+    expect(tablesOf('DELETE LOW_PRIORITY QUICK IGNORE FROM shop.orders AS o')).toEqual(['shop.orders'])
+    expect(tablesOf('UPDATE IGNORE t AS x SET x.a = 1')).toEqual(['t'])
+    expect(tablesOf('WITH c AS (SELECT 1) DELETE FROM t')).toEqual(['t'])
+    expect(tablesOf('/* tidy up */ DELETE FROM t -- all of it')).toEqual(['t'])
+  })
+
+  it('is one with a WHERE that holds for every row', () => {
+    expect(changesEveryRow('UPDATE t SET a = 1 WHERE 1')?.reason).toBe('Its WHERE holds for every row.')
+    for (const where of ['TRUE', '1 = 1', '(1)', "'a' = 'a'", 'NOT FALSE', '!0', '2 > 1', '-1', '1.5', 'NULL IS NULL', '1 IS TRUE']) {
+      expect(tablesOf(`DELETE FROM t WHERE ${where}`), where).toEqual(['t'])
+    }
+    // One side of an OR that always holds is enough, whatever the other side reads.
+    expect(tablesOf('DELETE FROM t WHERE id = 5 OR 1 = 1')).toEqual(['t'])
+    expect(tablesOf('DELETE FROM t WHERE (id = 5) || TRUE')).toEqual(['t'])
+    expect(tablesOf('DELETE FROM t WHERE TRUE AND 1')).toEqual(['t'])
+    expect(tablesOf('DELETE FROM t WHERE 1 ORDER BY id')).toEqual(['t'])
+  })
+
+  it('is not one whose WHERE reads the row, or may not hold', () => {
+    for (const where of [
+      'id = 1',
+      'FALSE',
+      '0',
+      '1 = 2',
+      'TRUE AND id = 1',
+      'NULL',
+      'NULL = NULL',
+      "'a' = 'A'",
+      "'a' = 1",
+      'id',
+      'RAND() < 2',
+      'EXISTS (SELECT 1)',
+      'id IN (1, 2) OR 0',
+      '1 BETWEEN 0 AND 2',
+      '@all',
+      'CASE WHEN 1 THEN 1 END',
+      '1 + 1',
+    ]) {
+      expect(changesEveryRow(`DELETE FROM t WHERE ${where}`), where).toBeNull()
+    }
+    expect(changesEveryRow('UPDATE t SET a = 1 WHERE id = 1')).toBeNull()
+    expect(changesEveryRow('UPDATE t SET a = 1 WHERE (id = 1)')).toBeNull()
+  })
+
+  it('is not one whose WHERE is hidden in a string, a quoted name or a comment', () => {
+    expect(changesEveryRow("DELETE FROM t WHERE note = 'WHERE 1'")).toBeNull()
+    expect(tablesOf("DELETE FROM t -- WHERE id = 1")).toEqual(['t'])
+    expect(tablesOf('DELETE FROM t /* WHERE id = 1 */')).toEqual(['t'])
+    expect(tablesOf("UPDATE t SET note = 'WHERE id = 1'")).toEqual(['t'])
+    expect(tablesOf('UPDATE t SET `where` = 1')).toEqual(['t'])
+  })
+
+  it('looks only at the WHERE of the statement, not one in a subquery', () => {
+    expect(tablesOf('UPDATE t SET a = (SELECT MAX(b) FROM u WHERE u.id = 1)')).toEqual(['t'])
+    expect(changesEveryRow('DELETE FROM t WHERE id IN (SELECT id FROM u WHERE 1)')).toBeNull()
+  })
+
+  it('is found however the session reads a backslash', () => {
+    // With backslash escapes, the WHERE is in the string. Without them, the string ends at the backslash and
+    // what is left holds for every row.
+    expect(tablesOf("DELETE FROM t WHERE name = 'a\\' OR 1 -- '")).toEqual(['t'])
+    expect(tablesOf("DELETE FROM t WHERE name = 'a\\' OR 1 = 1 OR name = '")).toEqual(['t'])
+  })
+
+  it('is found when an older server would leave out a WHERE in a /*! comment', () => {
+    expect(tablesOf('DELETE FROM t /*!99999 WHERE id = 1 */')).toEqual(['t'])
+    expect(tablesOf('DELETE FROM t WHERE /*!50000 1 OR */ id = 1')).toEqual(['t'])
+  })
+
+  it('says when only a LIMIT holds it back', () => {
+    expect(changesEveryRow('DELETE FROM t LIMIT 10')?.reason).toBe('It has no WHERE, only a LIMIT on how many rows.')
+    expect(changesEveryRow('UPDATE t SET a = 1 ORDER BY id LIMIT 10')?.reason).toBe('It has no WHERE, only a LIMIT on how many rows.')
+    expect(changesEveryRow('DELETE FROM t WHERE 1 LIMIT 10')?.reason).toBe('Its WHERE holds for every row, and only a LIMIT says how many.')
+    expect(changesEveryRow('DELETE FROM t WHERE id > 5 LIMIT 10')).toBeNull()
+  })
+
+  it('names the tables a multi-table UPDATE changes', () => {
+    const join = changesEveryRow('UPDATE orders o JOIN customers c ON o.customer_id = c.id SET o.status = c.tier')
+    expect(join).toEqual({ tables: ['orders'], deletes: false, reason: 'It has no WHERE, so it reaches every row the join finds.' })
+    expect(tablesOf('UPDATE orders AS o, customers AS c SET o.a = 1, c.b = 2')).toEqual(['orders', 'customers'])
+    expect(tablesOf('UPDATE shop.orders JOIN shop.customers USING (id) SET shop.orders.a = 1')).toEqual(['shop.orders'])
+    // A column named without its table could be in either.
+    expect(tablesOf('UPDATE orders o JOIN customers c ON o.c = c.id SET status = 1')).toEqual(['orders', 'customers'])
+    expect(tablesOf('UPDATE (orders o JOIN customers c ON o.c = c.id) SET o.a = 1')).toEqual(['orders'])
+    expect(tablesOf('UPDATE orders o FORCE INDEX FOR JOIN (ix) JOIN customers c ON o.c = c.id SET o.a = 1')).toEqual(['orders'])
+    expect(changesEveryRow('UPDATE orders o JOIN customers c ON o.c = c.id SET o.a = 1 WHERE c.id = 7')).toBeNull()
+    expect(changesEveryRow('UPDATE orders o JOIN customers c ON o.c = c.id SET o.a = 1 WHERE 1')?.reason).toBe(
+      'Its WHERE holds for every row the join finds.',
+    )
+  })
+
+  it('names the tables a multi-table DELETE deletes from', () => {
+    expect(tablesOf('DELETE o FROM orders o JOIN customers c ON o.customer_id = c.id')).toEqual(['orders'])
+    expect(tablesOf('DELETE o.*, c FROM orders o JOIN customers c ON o.customer_id = c.id')).toEqual(['orders', 'customers'])
+    expect(tablesOf('DELETE FROM o USING orders AS o JOIN customers AS c ON o.c = c.id')).toEqual(['orders'])
+    expect(tablesOf('DELETE FROM a, b USING a JOIN b USING (id)')).toEqual(['a', 'b'])
+    expect(changesEveryRow('DELETE o FROM orders o JOIN customers c ON o.c = c.id WHERE c.id = 7')).toBeNull()
+  })
+
+  it('is a TRUNCATE, typed by hand', () => {
+    expect(changesEveryRow('TRUNCATE TABLE shop.orders')).toEqual({
+      tables: ['shop.orders'],
+      deletes: true,
+      reason: 'TRUNCATE empties the table at once, and cannot be rolled back.',
+    })
+    expect(tablesOf('truncate `orders`')).toEqual(['orders'])
+  })
+
+  it('is an UPDATE or a DELETE that EXPLAIN ANALYZE runs', () => {
+    expect(tablesOf('EXPLAIN ANALYZE DELETE a FROM a JOIN b')).toEqual(['a'])
+    expect(tablesOf('EXPLAIN ANALYZE FORMAT = TREE UPDATE a JOIN b SET a.x = 1')).toEqual(['a'])
+    expect(changesEveryRow('EXPLAIN DELETE FROM a')).toBeNull()
+  })
+
+  it('is no other statement', () => {
+    for (const sql of [
+      'SELECT * FROM t',
+      "SELECT 'DELETE FROM t'",
+      'INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2',
+      'REPLACE INTO t VALUES (1)',
+      'CREATE TRIGGER x AFTER INSERT ON t FOR EACH ROW DELETE FROM u',
+      "PREPARE s FROM 'DELETE FROM t'",
+      'UPDATE',
+      'DELETE FROM',
+    ]) {
+      expect(changesEveryRow(sql), sql).toBeNull()
+    }
   })
 })

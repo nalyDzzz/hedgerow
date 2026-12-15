@@ -715,7 +715,35 @@ export interface DriverSession {
   close(): Promise<void>
 }
 
+/**
+ * A statement that changes or deletes every row of a table, or rows that nothing
+ * in it chooses: an UPDATE or a DELETE with no WHERE, or with one that holds for
+ * every row, such as WHERE 1, and a TRUNCATE.
+ */
+export interface EveryRowChange {
+  /** The tables whose rows it changes, as the statement names them, without quotes. */
+  tables: string[]
+  /** True when it deletes the rows, false when it changes values in them. */
+  deletes: boolean
+  /** Why nothing narrows it down, in a sentence fit to show a person as-is. */
+  reason: string
+}
+
+/** What the app asks about before it runs a statement, as the driver reads the statement. */
+export interface StatementCheck {
+  /** Present when the statement changes every row of a table. */
+  everyRow?: EveryRowChange
+}
+
 export interface Driver {
   id: DriverId
   connect(params: ConnectionParams): Promise<DriverSession>
+  /**
+   * Reads statements without running them or connecting anywhere, and says for
+   * each what the app asks about before it runs it: one check per statement, in
+   * the same order. A statement is read every way the server could read it,
+   * such as with either reading of a backslash, so that a quote only one of
+   * them closes cannot hide what the statement does.
+   */
+  checkStatements(statements: string[]): Promise<StatementCheck[]>
 }

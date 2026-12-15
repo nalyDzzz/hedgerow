@@ -82,6 +82,7 @@ const handlers: Handlers = {
   planSchemaChange: (sessionId, change) => session(sessionId).planSchemaChange(change),
   programSource: (sessionId, program) => session(sessionId).programSource(program),
   programCall: (sessionId, program) => session(sessionId).programCall(program),
+  checkStatements: (driver, statements) => drivers[driver].checkStatements(statements),
 }
 
 process.parentPort.on('message', async (event) => {
