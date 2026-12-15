@@ -31,11 +31,12 @@ be added without touching the UI.
   parameter where its value goes, and fails until values are put in. Drop asks first, as it does for a table
 - A SQL editor with MySQL syntax, schema-aware autocomplete and multiple tabs
 - Query tabs that outlast the app: close Hedgerow, or let it restart for an update, and the tabs come back with
-  their SQL, on the same connections and databases. Results are not kept, and a tab that comes back has run
-  nothing. A tab on a connection that was deleted does not come back
-- Run the statement under the cursor, the selection, or the whole tab; stop a running statement. The
-  definition of a stored procedure, function, trigger or event runs as one statement, with or without a
-  `DELIMITER` line
+  their SQL and row limit, on the same connections and databases. Results are not kept, nor the values given
+  for parameters, and a tab that comes back has run nothing. A tab on a connection that was deleted does not
+  come back
+- Run the statement under the cursor, the selection, or the whole tab; stop a running statement, or close its
+  tab, which stops it and runs nothing after it. The definition of a stored procedure, function, trigger or
+  event runs as one statement, with or without a `DELIMITER` line
 - A history of what was run on each connection: search it (Ctrl+Alt+E, ⌘⌥E on a Mac, or **History** above
   the editor) and put a statement back into the tab, or open it in a new one in the database it ran in. Only the
   SQL is kept, on this computer, with when it ran, how long it took and whether it failed; results never are.
