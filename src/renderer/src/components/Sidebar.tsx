@@ -9,6 +9,7 @@ import {
   FileCode,
   KeyRound,
   LoaderCircle,
+  Lock,
   Pencil,
   Play,
   Plus,
@@ -51,7 +52,7 @@ import { plural } from '@/lib/format'
 import { PROGRAM_GROUPS, programDetail, programSummary } from '@/lib/programs'
 import { tintStyle } from '@/lib/hues'
 import { MOD, cn, isMac, modalOpen, shortcut } from '@/lib/utils'
-import { SYSTEM_DATABASES, useStore, type LiveConnection } from '@/store'
+import { READ_ONLY_NOTE, SYSTEM_DATABASES, useReadOnly, useStore, type LiveConnection } from '@/store'
 
 /** Up to this many databases that have not been read are read as soon as a search needs them. More wait to be asked for. */
 const READ_FOR_SEARCH = 20
@@ -82,6 +83,15 @@ function Highlight({ name, find }: { name: string; find: string }) {
       {name.slice(end)}
     </>
   )
+}
+
+/**
+ * Menu items that would change the database. On a read-only connection they stay
+ * in the menu, so that it keeps its shape, but cannot be chosen, and pointing at
+ * them says why. A disabled item takes no pointer, so the reason is on a wrapper.
+ */
+function Changes({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
+  return readOnly ? <div title={READ_ONLY_NOTE}>{children}</div> : <>{children}</>
 }
 
 interface TreeRowProps {
@@ -201,11 +211,14 @@ function TableNode({
   const expanded = useStore((state) => Boolean(state.expanded[key]))
   const selected = useStore((state) => state.selectedNode === key)
   const { toggleNode, selectNode, newTab, setSchemaDialog } = useStore.getState()
+  const readOnly = useReadOnly(connectionId)
   const view = table.type === 'view'
   const Icon = view ? Eye : Table2
   const ref = { database, table: table.name }
   // What the server keeps for itself is looked at here, and changed with a statement by someone who means to.
   const system = SYSTEM_DATABASES.has(database)
+  // Nor is anything changed through a read-only connection.
+  const fixed = system || readOnly
   const open = () => {
     // Found by a search, it is where the tree shows it once the search is cleared.
     if (find) {
@@ -240,31 +253,35 @@ function TableNode({
             Open rows
           </ContextMenuItem>
           <ContextMenuSeparator />
-          {!view && (
-            <ContextMenuItem disabled={system} onSelect={() => setSchemaDialog({ kind: 'alter', connectionId, table: ref })}>
-              <TableProperties />
-              Modify table…
+          <Changes readOnly={readOnly}>
+            {!view && (
+              <ContextMenuItem disabled={fixed} onSelect={() => setSchemaDialog({ kind: 'alter', connectionId, table: ref })}>
+                <TableProperties />
+                Modify table…
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem disabled={fixed} onSelect={() => setSchemaDialog({ kind: 'rename', connectionId, table: ref, view })}>
+              <TextCursorInput />
+              Rename…
             </ContextMenuItem>
-          )}
-          <ContextMenuItem disabled={system} onSelect={() => setSchemaDialog({ kind: 'rename', connectionId, table: ref, view })}>
-            <TextCursorInput />
-            Rename…
-          </ContextMenuItem>
+          </Changes>
           <ContextMenuSeparator />
-          {!view && (
-            <ContextMenuItem
-              destructive
-              disabled={system}
-              onSelect={() => setSchemaDialog({ kind: 'truncate', connectionId, table: ref, view })}
-            >
-              <Eraser />
-              Truncate…
+          <Changes readOnly={readOnly}>
+            {!view && (
+              <ContextMenuItem
+                destructive
+                disabled={fixed}
+                onSelect={() => setSchemaDialog({ kind: 'truncate', connectionId, table: ref, view })}
+              >
+                <Eraser />
+                Truncate…
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem destructive disabled={fixed} onSelect={() => setSchemaDialog({ kind: 'drop', connectionId, table: ref, view })}>
+              <Trash2 />
+              {view ? 'Drop view…' : 'Drop table…'}
             </ContextMenuItem>
-          )}
-          <ContextMenuItem destructive disabled={system} onSelect={() => setSchemaDialog({ kind: 'drop', connectionId, table: ref, view })}>
-            <Trash2 />
-            {view ? 'Drop view…' : 'Drop table…'}
-          </ContextMenuItem>
+          </Changes>
         </ContextMenuContent>
       </ContextMenu>
       {expanded &&
@@ -302,6 +319,7 @@ function ProgramNode({
   const key = nodeKey.program(connectionId, database, program.kind, program.name)
   const selected = useStore((state) => state.selectedNode === key)
   const { toggleNode, selectNode, openProgram, setSchemaDialog } = useStore.getState()
+  const readOnly = useReadOnly(connectionId)
   const ref = { database, kind: program.kind, name: program.name }
   const Icon = PROGRAM_ICONS[program.kind]
   const runs = program.kind === 'procedure' || program.kind === 'function'
@@ -356,14 +374,16 @@ function ProgramNode({
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
-        <ContextMenuItem
-          destructive
-          disabled={SYSTEM_DATABASES.has(database)}
-          onSelect={() => setSchemaDialog({ kind: 'dropProgram', connectionId, program: ref })}
-        >
-          <Trash2 />
-          Drop {program.kind}…
-        </ContextMenuItem>
+        <Changes readOnly={readOnly}>
+          <ContextMenuItem
+            destructive
+            disabled={SYSTEM_DATABASES.has(database) || readOnly}
+            onSelect={() => setSchemaDialog({ kind: 'dropProgram', connectionId, program: ref })}
+          >
+            <Trash2 />
+            Drop {program.kind}…
+          </ContextMenuItem>
+        </Changes>
       </ContextMenuContent>
     </ContextMenu>
   )
@@ -446,6 +466,7 @@ function DatabaseNode({
   const stored = useStore((state) => Boolean(state.expanded[key]))
   const selected = useStore((state) => state.selectedNode === key)
   const { toggleNode, selectNode, loadSchema, newTab, setSchemaDialog } = useStore.getState()
+  const readOnly = useReadOnly(connectionId)
   const schema = live.schemas[database]
   // What a search found is shown open, and only that. A database found by its own name alone starts
   // closed, whatever it was before the search, and opening it shows all it holds until the search ends.
@@ -496,13 +517,15 @@ function DatabaseNode({
             <SquareTerminal />
             New query
           </ContextMenuItem>
-          <ContextMenuItem
-            disabled={SYSTEM_DATABASES.has(database)}
-            onSelect={() => setSchemaDialog({ kind: 'create', connectionId, database })}
-          >
-            <Table2 />
-            New table…
-          </ContextMenuItem>
+          <Changes readOnly={readOnly}>
+            <ContextMenuItem
+              disabled={SYSTEM_DATABASES.has(database) || readOnly}
+              onSelect={() => setSchemaDialog({ kind: 'create', connectionId, database })}
+            >
+              <Table2 />
+              New table…
+            </ContextMenuItem>
+          </Changes>
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={() => void loadSchema(connectionId, database, true)}>
             <RefreshCw />
@@ -596,8 +619,13 @@ function ConnectionNode({
                   />
                 )
               }
-              label={<span className="font-medium">{connection.name}</span>}
-              title={`${connection.user}@${connection.host}:${connection.port}`}
+              label={
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium">{connection.name}</span>
+                  {connection.readOnly && <Lock className="size-3 shrink-0 text-tint" aria-label="Read-only" />}
+                </span>
+              }
+              title={`${connection.user}@${connection.host}:${connection.port}${connection.readOnly ? ' · read-only' : ''}`}
               trailing={
                 <Button
                   variant="ghost"

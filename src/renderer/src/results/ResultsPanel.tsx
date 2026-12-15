@@ -11,8 +11,10 @@ import { blockSize, rowLayout, selectedBlock } from '@/lib/selection'
 import { MOD, cn, modalOpen, shortcut } from '@/lib/utils'
 import {
   CONNECTION_LOST,
+  READ_ONLY_NOTE,
   ROW_LIMITS,
   countChanges,
+  useReadOnly,
   useStore,
   type ResultEntry,
   type StagedChanges,
@@ -97,7 +99,18 @@ function summary(entry: ResultEntry): string {
 }
 
 /** Says whether the rows on screen can be changed, and if not, why. */
-function EditingNote({ result, saved, outside }: { result: RowsResult; saved?: number; outside?: number }) {
+function EditingNote({
+  result,
+  saved,
+  outside,
+  readOnly,
+}: {
+  result: RowsResult
+  saved?: number
+  outside?: number
+  /** True when the connection is read-only, which goes for every result on it. */
+  readOnly?: boolean
+}) {
   if (saved) {
     return (
       <span className="flex min-w-0 items-center gap-1 text-muted-foreground" role="status">
@@ -122,7 +135,7 @@ function EditingNote({ result, saved, outside }: { result: RowsResult; saved?: n
       </span>
     )
   }
-  if (result.editing) {
+  if (result.editing && !readOnly) {
     const { database, table } = result.editing.table
     return (
       <span
@@ -135,7 +148,7 @@ function EditingNote({ result, saved, outside }: { result: RowsResult; saved?: n
     )
   }
   return (
-    <span className="flex shrink-0 items-center gap-1 text-faint" title={result.readOnly}>
+    <span className="flex shrink-0 items-center gap-1 text-faint" title={readOnly ? READ_ONLY_NOTE : result.readOnly}>
       <Lock className="size-3" />
       Read-only
     </span>
@@ -144,6 +157,7 @@ function EditingNote({ result, saved, outside }: { result: RowsResult; saved?: n
 
 export function ResultsPanel({ tab }: { tab: Tab }) {
   const inspectorOpen = useStore((state) => state.inspectorOpen)
+  const readOnly = useReadOnly(tab.connectionId)
   const connectionName = useStore(
     (state) => state.connections.find((connection) => connection.id === tab.connectionId)?.name ?? 'this connection',
   )
@@ -235,7 +249,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   /** The columns a filter or an order can be asked for by a click, when the rows are a table's and nothing is running. */
   const viewColumns = table && rowsResult && !tab.running ? rowsResult.columns : null
   const changes = countChanges(staged)
-  const editing = tab.running ? undefined : rowsResult?.editing
+  // Nothing is offered to change through a read-only connection, whatever the result would allow.
+  const editing = tab.running || readOnly ? undefined : rowsResult?.editing
 
   const addRowHere = () => {
     gridWanted.current = true
@@ -270,7 +285,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   }, [plan, reviewing])
 
   // Save is where people expect it, whenever there is something to save.
-  const canSave = changes > 0 && !tab.running && reviewing === null
+  const canSave = changes > 0 && !tab.running && reviewing === null && !readOnly
   useEffect(() => {
     if (!canSave) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -449,7 +464,9 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             onCopy={(name, text) => void copyFigure(name, text)}
           />
         )}
-        {showNote && <EditingNote result={rowsResult} saved={entry?.saved} outside={entry?.outside} />}
+        {showNote && (
+          <EditingNote result={rowsResult} saved={entry?.saved} outside={entry?.outside} readOnly={readOnly} />
+        )}
         {changes > 0 && (
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="font-medium">{plural(changes, 'unsaved change')}</span>
@@ -462,15 +479,18 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             >
               Discard
             </Button>
-            <Button
-              size="sm"
-              variant="tint"
-              disabled={tab.running}
-              title={`See the statements, then save (${shortcut(MOD, 'S')})`}
-              onClick={() => void review()}
-            >
-              Save…
-            </Button>
+            {/* Changes made before the connection was made read-only can still be discarded, but not saved. */}
+            <span className="shrink-0" title={readOnly ? READ_ONLY_NOTE : undefined}>
+              <Button
+                size="sm"
+                variant="tint"
+                disabled={tab.running || readOnly}
+                title={readOnly ? undefined : `See the statements, then save (${shortcut(MOD, 'S')})`}
+                onClick={() => void review()}
+              >
+                Save…
+              </Button>
+            </span>
           </div>
         )}
         {editing && (
@@ -631,7 +651,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               result={entry.result}
               selected={selected}
               staged={staged}
-              editable={!tab.running}
+              editable={!tab.running && !readOnly}
               claimFocus={() => {
                 const wanted = gridWanted.current
                 gridWanted.current = false

@@ -177,6 +177,12 @@ export const NO_VIEW: TableView = { where: '', orderBy: '' }
 /** Said beside the count of a result's rows when counting them was stopped. */
 export const COUNT_STOPPED = 'Counting was stopped.'
 
+/**
+ * Said wherever something that would change the database is not offered, or is
+ * refused, because the connection is read-only.
+ */
+export const READ_ONLY_NOTE = 'This connection is read-only. Turn that off in Edit connection to change anything through it.'
+
 /** Said wherever a tab finds that its connection is gone, before the way to carry on. */
 export const CONNECTION_LOST =
   'The connection to the server was lost, and with it anything this tab had open there, such as a transaction.'
@@ -426,6 +432,29 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Whether a connection among these is read-only. False for one that is not saved. */
+function readOnlyIn(connections: SavedConnection[], connectionId: string | null | undefined): boolean {
+  return Boolean(connectionId && connections.find((connection) => connection.id === connectionId)?.readOnly)
+}
+
+/**
+ * True when saving `input` over a connection makes the sessions opened on it
+ * stale: where or how they connect has changed. They are closed, and what they
+ * had open on the server goes with them, such as a tab's transaction.
+ */
+export function reconnects(before: SavedConnection, input: ConnectionInput): boolean {
+  return (
+    input.password !== undefined ||
+    before.host !== input.host.trim() ||
+    before.port !== input.port ||
+    before.user !== input.user.trim() ||
+    before.database !== input.database.trim() ||
+    before.tls !== input.tls ||
+    before.ca !== (input.ca ?? '') ||
+    before.readOnly !== (input.readOnly ?? before.readOnly)
+  )
+}
+
 /** What a result says about how its session reads a backslash, as the tab keeps it. Nothing when it does not say. */
 function stringReading(
   result: Pick<StatementResult, 'backslashEscapes'>,
@@ -567,6 +596,9 @@ export const useStore = create<State>()((set, get) => {
 
   const tabById = (id: string) => get().tabs.find((tab) => tab.id === id)
 
+  /** True when the tab's connection is read-only, and nothing is to be changed through it. */
+  const readOnlyTab = (id: string) => readOnlyIn(get().connections, tabById(id)?.connectionId)
+
   /** Changes the staged changes of a tab's active result, if that result can be edited. */
   const restage = (id: string, change: (staged: StagedChanges, entry: ResultEntry) => StagedChanges | undefined) =>
     patchTab(id, (tab) => {
@@ -599,6 +631,7 @@ export const useStore = create<State>()((set, get) => {
     const tab = tabById(id)
     const entry = tab?.results[tab.activeResult]
     if (!tab || tab.running || entry?.result.kind !== 'rows' || !entry.result.editing?.adding) return
+    if (readOnlyTab(id)) return
     const { editing, rows } = entry.result
     const before = entry.staged?.added.length ?? 0
     restage(id, (staged) => ({ ...staged, added: [...staged.added, { id: ++newRowCounter, cells }] }))
@@ -940,16 +973,9 @@ export const useStore = create<State>()((set, get) => {
       const before = get().connections.find((connection) => connection.id === input.id)
       const saved = await api.connections.save(input)
       await get().loadConnections()
-      // If where or how we connect changed, sessions opened with the old settings are stale.
-      const reconnect =
-        before !== undefined &&
-        (input.password !== undefined ||
-          before.host !== saved.host ||
-          before.port !== saved.port ||
-          before.user !== saved.user ||
-          before.database !== saved.database ||
-          before.tls !== saved.tls ||
-          before.ca !== saved.ca)
+      // If where or how we connect changed, sessions opened with the old settings are stale. That includes
+      // whether they are read-only: the next session each tab opens is opened as the connection now says.
+      const reconnect = before !== undefined && reconnects(before, input)
       if (reconnect && get().live[saved.id]) await get().disconnect(saved.id)
       return saved
     },
@@ -1462,6 +1488,7 @@ export const useStore = create<State>()((set, get) => {
     },
 
     stageCell(id, { row, col }, value) {
+      if (readOnlyTab(id)) return
       restage(id, (staged, entry) => {
         if (entry.result.kind !== 'rows') return staged
         const { editing, rows } = entry.result
@@ -1512,6 +1539,8 @@ export const useStore = create<State>()((set, get) => {
     },
 
     setRowDeleted(id, row, deleted) {
+      // Taking a mark off changes nothing in the database, and stays possible.
+      if (deleted && readOnlyTab(id)) return
       restage(id, (staged, entry) => {
         if (entry.result.kind !== 'rows' || row < 0) return staged
         if (row >= entry.result.rows.length) {
@@ -1564,6 +1593,7 @@ export const useStore = create<State>()((set, get) => {
       if (!tab || entry?.result.kind !== 'rows' || !entry.result.editing || !entry.staged) {
         throw new Error('There are no changes to save.')
       }
+      if (readOnlyTab(id)) throw new Error(READ_ONLY_NOTE)
       const { columns, editing, rows } = entry.result
       // Taken now, before anything is waited for. The grid can still be changed meanwhile, and
       // whoever gets the statements has to be able to tell that they are for these changes.
@@ -1596,6 +1626,7 @@ export const useStore = create<State>()((set, get) => {
       if (!tab || !entry || tab.running) {
         return { ok: false, message: 'Wait for the running statement to finish, then save again.', durationMs: 0 }
       }
+      if (readOnlyTab(id)) return { ok: false, message: READ_ONLY_NOTE, code: 'READ_ONLY', durationMs: 0 }
       // Saving clears what is staged. Statements worked out from other changes would leave some
       // of it unwritten and cleared all the same.
       if (entry.id !== plan.entryId || entry.staged !== plan.staged) {
@@ -1690,6 +1721,7 @@ export const useStore = create<State>()((set, get) => {
     },
 
     async applySchemaChange(connectionId, database, statements) {
+      if (readOnlyIn(get().connections, connectionId)) return { ok: false, message: READ_ONLY_NOTE, done: 0 }
       let sessionId: string | null = null
       let done = 0
       try {
@@ -1726,6 +1758,20 @@ export const useStore = create<State>()((set, get) => {
     },
   }
 })
+
+/**
+ * True when nothing is to change the database through this connection. Ask it
+ * before offering anything that would, and say `READ_ONLY_NOTE` where it would
+ * have been. Its sessions are read-only too, so the server refuses what is missed.
+ */
+export function isReadOnly(connectionId: string | null | undefined): boolean {
+  return readOnlyIn(useStore.getState().connections, connectionId)
+}
+
+/** `isReadOnly`, for a component that is to change when the connection does. */
+export function useReadOnly(connectionId: string | null | undefined): boolean {
+  return useStore((state) => readOnlyIn(state.connections, connectionId))
+}
 
 /** The connection whose color tints the window. */
 export function useActiveConnection(): SavedConnection | undefined {

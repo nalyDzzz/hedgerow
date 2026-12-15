@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { ArrowDownToLine, Monitor, Moon, RotateCw, Sun } from 'lucide-react'
+import { ArrowDownToLine, Lock, Monitor, Moon, RotateCw, Sun } from 'lucide-react'
 import type { ThemeMode } from '@shared/api'
 import { APP_NAME } from '@shared/app'
 import { Button } from '@/components/ui/button'
 import { getThemeMode, setThemeMode } from '@/lib/theme'
-import { useActiveConnection, useActiveTab } from '@/store'
+import { READ_ONLY_NOTE, useActiveConnection, useActiveTab } from '@/store'
 import { useAnnouncedUpdate, useUpdateDownload, useUpdates } from '@/updates'
 
 const THEMES: { mode: ThemeMode; label: string; icon: typeof Sun }[] = [
@@ -100,6 +100,15 @@ export function TitleBar() {
               <span className="size-2 shrink-0 rounded-full bg-tint" />
               <span className="truncate font-medium">{connection.name}</span>
             </span>
+            {connection.readOnly && (
+              <span
+                className="flex shrink-0 items-center gap-1 rounded-sm border border-tint px-1 text-[11px] font-medium leading-4 text-tint"
+                title={READ_ONLY_NOTE}
+              >
+                <Lock className="size-3" />
+                Read-only
+              </span>
+            )}
             {tab?.database && (
               <>
                 <span className="text-faint">/</span>
