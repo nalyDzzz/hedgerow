@@ -22,6 +22,12 @@ interface Pending {
   format: ExportFormat
   text: string
   notes: string[]
+  /**
+   * The file's name and how many rows it holds, from the result the rows were
+   * written from. By the time the person says yes, the panel may show another.
+   */
+  name: string
+  rows: number
 }
 
 /**
@@ -61,14 +67,11 @@ export function ExportButton({
     before.focus({ preventScroll: true })
   }
 
-  const save = async ({ format, text }: Pending) => {
+  const save = async ({ format, text, name, rows }: Pending) => {
     const { label, noun, kind } = exportFormat(format)
     try {
-      const file = await window.api.files.saveText(
-        { title: `Export rows as ${label}`, name: exportName(format, result.columns, table), kinds: [kind] },
-        fileText(text),
-      )
-      if (file) onSaved(file, `Exported ${plural(result.rows.length, 'row')} as ${noun} to`)
+      const file = await window.api.files.saveText({ title: `Export rows as ${label}`, name, kinds: [kind] }, fileText(text))
+      if (file) onSaved(file, `Exported ${plural(rows, 'row')} as ${noun} to`)
     } catch (error) {
       onFailed(`Could not export as ${noun}. ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -78,7 +81,13 @@ export function ExportButton({
     try {
       // Written before anything is asked, so that rows which cannot be written in this format are said to be first.
       const text = format === 'insert' ? await writeSql(result) : rowsAsText(format, result.columns, result.rows)
-      const made = { format, text, notes: beforeExport({ ...situation, result, format }) }
+      const made: Pending = {
+        format,
+        text,
+        notes: beforeExport({ ...situation, result, format }),
+        name: exportName(format, result.columns, table),
+        rows: result.rows.length,
+      }
       if (made.notes.length > 0) setPending(made)
       else await save(made)
     } catch (error) {
@@ -127,7 +136,7 @@ export function ExportButton({
           {pending && (
             <>
               <DialogTitle>
-                Export {plural(result.rows.length, 'row')} as {exportFormat(pending.format).noun}?
+                Export {plural(pending.rows, 'row')} as {exportFormat(pending.format).noun}?
               </DialogTitle>
               <DialogDescription className="mt-1.5">Before you choose where to save them:</DialogDescription>
               <ul className="mt-3 space-y-2">
