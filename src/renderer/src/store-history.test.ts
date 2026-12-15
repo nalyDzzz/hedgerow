@@ -157,12 +157,14 @@ describe('Explain and Explain Analyze', () => {
     expect(useStore.getState().analyzePrompt).toEqual({ tabId: 'tab', sql: filled, written, reason: 'It may change data.' })
     expect(recorded()).toEqual([])
 
+    const looked = api.drivers.findParameters.mock.calls.length
     useStore.getState().answerAnalyze('measure')
     await vi.waitFor(() => expect(recorded()).toHaveLength(1))
     expect(api.sessions.explain).toHaveBeenLastCalledWith('session', filled, { analyze: true, confirmed: true })
     expect(recorded()).toMatchObject([{ sql: written, explainAnalyze: true }])
-    // The parameters were asked for once.
-    expect(api.drivers.findParameters).toHaveBeenCalledTimes(1)
+    // The parameters were asked for once, before the question.
+    expect(api.drivers.findParameters).toHaveBeenCalledTimes(looked)
+    expect(useRunQuestion.getState().question).toBeNull()
   })
 
   it('keep nothing when the plan is shown without running the statement after all', async () => {
@@ -182,5 +184,46 @@ describe('Explain and Explain Analyze', () => {
     await useStore.getState().explain('tab', [WRITTEN, 'SELECT 1'], { analyze: false })
     expect(useRunQuestion.getState().question).toBeNull()
     expect(useStore.getState().tabs[0].results[0].result).toMatchObject({ kind: 'error' })
+  })
+})
+
+describe('values for a session that has not said how it reads a backslash', () => {
+  const plain = { sessionId: 'session', serverVersion: '8.4.0', database: 'shop', backslashEscapes: false }
+
+  it('open the session first, and are asked for and written the way it says', async () => {
+    api.sessions.open.mockResolvedValueOnce(plain)
+    const running = useStore.getState().run('tab', [WRITTEN])
+    const question = await giveParameters(seven, [FILLED])
+    expect(api.sessions.open).toHaveBeenCalledTimes(1)
+    expect(question.backslashEscapes).toBe(false)
+    expect(api.drivers.findParameters).toHaveBeenLastCalledWith('mysql', [WRITTEN], false)
+    await running
+    expect(api.sessions.open).toHaveBeenCalledTimes(1)
+    expect(api.sessions.execute).toHaveBeenCalledWith('session', FILLED, expect.anything())
+  })
+
+  it('are found once the session has said, without asking it again', async () => {
+    api.sessions.open.mockResolvedValueOnce(plain)
+    const first = useStore.getState().run('tab', [WRITTEN])
+    await giveParameters(seven, [FILLED])
+    await first
+    vi.clearAllMocks()
+    const again = useStore.getState().run('tab', [WRITTEN])
+    await giveParameters(seven, [FILLED])
+    await again
+    expect(api.sessions.open).not.toHaveBeenCalled()
+    expect(api.drivers.findParameters).toHaveBeenCalledTimes(1)
+    expect(api.drivers.findParameters).toHaveBeenCalledWith('mysql', [WRITTEN], false)
+  })
+
+  it('run nothing when the session cannot be opened, and the tab says why', async () => {
+    api.sessions.open.mockRejectedValueOnce(new Error('Access denied.'))
+    await useStore.getState().run('tab', [WRITTEN])
+    expect(useRunQuestion.getState().question).toBeNull()
+    expect(api.sessions.execute).not.toHaveBeenCalled()
+    const result = useStore.getState().tabs[0].results[0].result
+    expect(result).toMatchObject({ kind: 'error' })
+    expect(result.kind === 'error' && result.message).toContain('how it reads a backslash')
+    expect(result.kind === 'error' && result.message).toContain('Access denied.')
   })
 })

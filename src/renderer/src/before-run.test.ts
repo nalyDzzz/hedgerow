@@ -27,6 +27,8 @@ const fillParameters = vi.fn(async (_driver: string, statements: string[], value
 Object.assign(globalThis, { window: { api: { drivers: { checkStatements, findParameters, fillParameters } } } })
 
 const remember = vi.fn()
+/** Stands in for opening the tab's session, which reads a backslash literally. */
+const openSession = vi.fn(async () => false)
 
 function pending(
   statements: string[],
@@ -42,6 +44,7 @@ function pending(
     database: 'shop',
     statements,
     backslashEscapes: true,
+    openSession,
     parameters,
     remember,
   }
@@ -184,5 +187,46 @@ describe('the checks before a plan', () => {
     await asked('parameters')
     answerParameters({ values: { a: { text: '1', kind: 'number' } }, statements: ['SELECT 1', 'SELECT 2'] })
     await expect(running).rejects.toThrow('A check gave back a different number of statements.')
+  })
+})
+
+describe('parameters before any session has said how it reads a backslash', () => {
+  const unknown = (statements: string[]): PendingRun => ({ ...pending(statements), backslashEscapes: null })
+
+  it('open the session first, and are found and written the way it reads one', async () => {
+    const running = checkBeforeRunning(unknown(['SELECT * FROM files WHERE path = ${path}']))
+    const question = await asked('parameters')
+    expect(openSession).toHaveBeenCalledTimes(1)
+    expect(question.backslashEscapes).toBe(false)
+    expect(findParameters).toHaveBeenLastCalledWith('mysql', ['SELECT * FROM files WHERE path = ${path}'], false)
+    answerParameters(null)
+    await running
+  })
+
+  it('open no session for statements that have no parameters', async () => {
+    await expect(checkBeforeRunning(unknown(['SELECT 1']))).resolves.toEqual(['SELECT 1'])
+    expect(openSession).not.toHaveBeenCalled()
+    // Read both ways, so that a quote only one of them closes cannot hide a parameter.
+    expect(findParameters).toHaveBeenCalledWith('mysql', ['SELECT 1'], true)
+    expect(findParameters).toHaveBeenCalledWith('mysql', ['SELECT 1'], false)
+  })
+
+  it('run nothing when the session cannot be opened', async () => {
+    openSession.mockRejectedValueOnce(new Error('The server is not there.'))
+    await expect(checkBeforeRunning(unknown(['SELECT ${a}']))).rejects.toThrow('The server is not there.')
+    expect(useRunQuestion.getState().question).toBeNull()
+  })
+
+  it('do not open a second session for a second Run while the first is opening it', async () => {
+    let opened: (reading: boolean) => void = () => {}
+    openSession.mockImplementationOnce(() => new Promise((resolve) => (opened = resolve)))
+    const first = checkBeforeRunning(unknown(['SELECT ${a}']))
+    await vi.waitFor(() => expect(openSession).toHaveBeenCalledTimes(1))
+    await expect(checkBeforeRunning(unknown(['SELECT ${a}']))).resolves.toBeNull()
+    opened(true)
+    expect((await asked('parameters')).backslashEscapes).toBe(true)
+    answerParameters(null)
+    await first
+    expect(openSession).toHaveBeenCalledTimes(1)
   })
 })
