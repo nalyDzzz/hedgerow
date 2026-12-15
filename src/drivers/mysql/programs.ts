@@ -170,9 +170,33 @@ export function sourceScript(program: ProgramRef, definition: string, context: S
   return { statements, notes }
 }
 
-/** A plain word can stand bare as a name. Anything else is quoted. */
+/**
+ * The words MySQL reads as a value when one stands alone. A parameter can be
+ * given one of them as its name, quoted, and left bare in a call it would be
+ * passed as that value, where the call should fail until a value is put in.
+ * Every other keyword, bare, is a name the server does not know or a mistake
+ * in the statement, which fails either way.
+ */
+export const VALUE_WORDS: ReadonlySet<string> = new Set([
+  'CURRENT_DATE',
+  'CURRENT_TIME',
+  'CURRENT_TIMESTAMP',
+  'CURRENT_USER',
+  'FALSE',
+  'LOCALTIME',
+  'LOCALTIMESTAMP',
+  'NULL',
+  'TRUE',
+  'UTC_DATE',
+  'UTC_TIME',
+  'UTC_TIMESTAMP',
+])
+
+/** A plain word can stand bare as a name, unless MySQL reads it as a value. Anything else is quoted. */
 function bare(name: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : quoteIdentifier(name)
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !VALUE_WORDS.has(name.toUpperCase())
+    ? name
+    : quoteIdentifier(name)
 }
 
 /** A type in a comment. A type cannot hold the end of one, but an ENUM's values can. */
