@@ -97,6 +97,15 @@ be added without touching the UI.
 - Search the rows a query returned, and order them by clicking a column header. Both work on the rows that
   were loaded, without asking the database again, and say so
 - A color per connection that tints the window, so production never looks like local
+- Read-only connections, for a database that must not change by mistake. Nothing is offered that would change it:
+  the grid cannot be edited and the tree's Modify table, Rename, Truncate and Drop are switched off, each saying
+  why. Its sessions are opened read-only, so the server refuses a statement that writes, and the message says the
+  connection is read-only. What MySQL would let past that is not sent: a statement that turns it off, such as
+  `START TRANSACTION READ WRITE`, a prepared statement, or one that acts on the server itself, such as
+  `SET GLOBAL`, `KILL` or `FLUSH`. MySQL does not explain a statement that writes in a read-only session, even
+  without running it, so Explain works there only for one that reads. The title bar and the connection's tabs show
+  a lock. A stored procedure can still start a read-write transaction of its own, so for a guarantee, also connect
+  as a user that may only read
 - A notice when a newer version is out. On Windows and Linux it downloads the update, checks it, and
   installs it when you say so
 - Light and dark themes
@@ -271,7 +280,9 @@ Return anything that would lose precision as a string.
 A driver also writes every statement the app generates, because each database quotes names and values its
 own way, and it decides which results can be edited. It reads the statements a person runs before they are
 sent, too, to say which would change every row of a table, to find their parameters and write values in for
-them, and to say which carry a password, which the history leaves out. `src/drivers/mysql/sql.ts` is where MySQL's statements
+them, and to say which carry a password, which the history leaves out. It opens a session read-only when the
+connection is, and refuses before sending the statements its database would let past that.
+`src/drivers/mysql/sql.ts` is where MySQL's statements
 for rows are put together, and `src/drivers/mysql/ddl.ts` reads a table's definition and writes the
 statements that change one. Plans are the driver's too: `src/drivers/mysql/explain.ts` reads MySQL's answer
 to `EXPLAIN` into the small plan type the UI shows, so the UI never reads a database's own format.
