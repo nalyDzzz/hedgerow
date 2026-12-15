@@ -751,7 +751,7 @@ export const useStore = create<State>()((set, get) => {
       const manual = await api.sessions
         .transaction(info.sessionId, 'manual')
         .catch((error: unknown) => ({ kind: 'error' as const, message: message(error) }))
-      if (manual.kind === 'error' || !tabById(id)) {
+      if (manual.kind === 'error' || stale()) {
         void api.sessions.close(info.sessionId).catch(() => {})
         if (manual.kind !== 'error') return null
         throw new Error(
