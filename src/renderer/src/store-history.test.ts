@@ -202,6 +202,23 @@ describe('values for a session that has not said how it reads a backslash', () =
     expect(api.sessions.execute).toHaveBeenCalledWith('session', FILLED, expect.anything())
   })
 
+  it('ask the replacement session even when the old session and the tree agreed', async () => {
+    api.sessions.open.mockResolvedValueOnce(plain)
+    await useStore.getState().run('tab', ['SELECT 1'])
+    const [tab] = useStore.getState().tabs
+    expect(tab.backslashEscapes).toBe(false)
+    const tree = { status: 'connected' as const, databases: [], schemas: {}, backslashEscapes: false }
+    useStore.setState({ live: { local: tree } })
+    await useStore.getState().disconnect('local')
+    useStore.setState({ live: { local: tree } })
+    const again = useStore.getState().run('tab', [WRITTEN])
+    const question = await giveParameters(seven, [FILLED])
+    expect(question.backslashEscapes).toBe(true)
+    await again
+    expect(api.sessions.open).toHaveBeenCalledTimes(2)
+    useStore.setState({ live: {} })
+  })
+
   it('are found once the session has said, without asking it again', async () => {
     api.sessions.open.mockResolvedValueOnce(plain)
     const first = useStore.getState().run('tab', [WRITTEN])
