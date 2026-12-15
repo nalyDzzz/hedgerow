@@ -1785,7 +1785,7 @@ describe.skipIf(!port)('mysql driver', () => {
       await run('CREATE PROCEDURE quoted_names() SELECT "id" FROM products')
       await run('SET SESSION sql_mode = @mode_before')
       const quoted = await session.programSource(ref('procedure', 'quoted_names'))
-      expect(quoted.notes.join(' ')).toMatch(/another sql_mode .* SET SESSION sql_mode = '[A-Z_,]*ANSI_QUOTES[A-Z_,]*' first/)
+      expect(quoted.notes.join(' ')).toMatch(/another sql_mode .*\nSET SESSION sql_mode = '[A-Z_,]*ANSI_QUOTES[A-Z_,]*';/)
 
       await run('CREATE TRIGGER products_price_round BEFORE UPDATE ON products FOR EACH ROW SET NEW.price = ROUND(NEW.price, 1)')
       const first = await session.programSource(ref('trigger', 'products_price_check'))
