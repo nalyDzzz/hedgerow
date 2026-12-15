@@ -565,6 +565,105 @@ describe.skipIf(!port)('mysql driver', () => {
     await expect(mysqlDriver.connect({ ...params, port: 1 })).rejects.toThrow(/Nothing is listening at/)
   })
 
+  describe('a read-only session', () => {
+    let readOnly: DriverSession
+    const name = async () => rows(await session.execute('SELECT name FROM things WHERE id = 1', options)).rows[0][0]
+    const said = async (sql: string) => {
+      const result = await readOnly.execute(sql, options)
+      expect(result, sql).toMatchObject({ kind: 'error' })
+      return result as { message: string; code?: string }
+    }
+    const serverRefuses = async (sql: string) => {
+      expect(await said(sql), sql).toMatchObject({
+        code: 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION',
+        message: expect.stringMatching(/^This connection is read-only, so the server refused the statement\./),
+      })
+    }
+
+    beforeAll(async () => {
+      await session.execute('CREATE PROCEDURE rename_first() UPDATE things SET name = UPPER(name) WHERE id = 1', options)
+      readOnly = await mysqlDriver.connect({ ...params, database: DB, readOnly: true })
+    })
+
+    afterAll(async () => {
+      await readOnly?.close()
+      await session.execute('DROP PROCEDURE IF EXISTS rename_first', options)
+    })
+
+    it('reads, and keeps settings of its own', async () => {
+      expect(rows(await readOnly.execute('SELECT n FROM many ORDER BY n LIMIT 2', options)).rows).toEqual([[0], [1]])
+      expect(await readOnly.execute('SET @x = 1', options)).toMatchObject({ kind: 'ok' })
+      expect(rows(await readOnly.execute('SELECT @@SESSION.transaction_read_only', options)).rows).toEqual([[1]])
+    })
+
+    it('has the server refuse what writes, saying the connection is read-only', async () => {
+      await serverRefuses("UPDATE things SET name = 'changed' WHERE id = 1")
+      await serverRefuses('DELETE FROM many')
+      await serverRefuses('CREATE TABLE more (id INT)')
+      await serverRefuses('CREATE TEMPORARY TABLE scratch (id INT)')
+      await serverRefuses('DROP TABLE many')
+      await serverRefuses('CALL rename_first()')
+      // Inside a transaction of its own, too.
+      expect(await readOnly.execute('START TRANSACTION', options)).toMatchObject({ kind: 'ok', transaction: true })
+      await serverRefuses("UPDATE things SET name = 'changed' WHERE id = 1")
+      expect(await readOnly.execute('ROLLBACK', options)).toMatchObject({ kind: 'ok', transaction: false })
+      expect(await name()).toBe('first')
+      expect((await session.describeDatabase(DB)).tables.map((table) => table.name)).not.toContain('more')
+    })
+
+    it('sends nothing that would turn read-only off, or act on the server', async () => {
+      for (const sql of [
+        'START TRANSACTION READ WRITE',
+        'SET SESSION TRANSACTION READ WRITE',
+        'SET TRANSACTION READ WRITE',
+        'SET @@SESSION.transaction_read_only = 0',
+        "PREPARE lift FROM 'SET SESSION TRANSACTION READ WRITE'",
+        'SET GLOBAL max_connections = 500',
+        'FLUSH TABLES',
+      ]) {
+        expect(await said(sql), sql).toMatchObject({
+          code: 'READ_ONLY',
+          message: expect.stringMatching(/^This connection is read-only, and /),
+        })
+      }
+      expect(rows(await readOnly.execute('SELECT @@SESSION.transaction_read_only', options)).rows).toEqual([[1]])
+      await serverRefuses("UPDATE things SET name = 'changed' WHERE id = 1")
+      expect(rows(await session.execute('SELECT @@GLOBAL.max_connections', options)).rows[0][0]).not.toBe(500)
+    })
+
+    it('measures a query, and refuses to measure or plan a statement that writes', async () => {
+      expect(await readOnly.explain('SELECT * FROM many WHERE n > 40', { analyze: true })).toMatchObject({
+        kind: 'plan',
+        plan: { measured: true },
+      })
+      // No question first: the answer could only be no.
+      expect(await readOnly.explain('DELETE FROM many', { analyze: true })).toMatchObject({
+        kind: 'error',
+        code: 'READ_ONLY',
+      })
+      expect(await readOnly.explain('DELETE FROM many', { analyze: true, confirmed: true })).toMatchObject({
+        kind: 'error',
+        code: 'READ_ONLY',
+      })
+      // MySQL will not even plan one in a read-only session.
+      expect(await readOnly.explain("UPDATE things SET name = 'x' WHERE id = 1", { analyze: false })).toMatchObject({
+        kind: 'error',
+        message: expect.stringMatching(/^This connection is read-only, and MySQL does not plan a statement/),
+      })
+      expect(rows(await session.execute('SELECT COUNT(*) FROM many', options)).rows).toEqual([[50]])
+    })
+
+    it('saves nothing from the grid', async () => {
+      const outcome = await readOnly.applyEdits([`UPDATE \`${DB}\`.\`things\` SET \`name\` = 'saved' WHERE \`id\` = 1`])
+      expect(outcome).toMatchObject({ ok: false, code: 'READ_ONLY' })
+      expect(await name()).toBe('first')
+    })
+
+    it('leaves a session that can write as it was', async () => {
+      expect(rows(await session.execute('SELECT @@SESSION.transaction_read_only', options)).rows).toEqual([[0]])
+    })
+  })
+
   describe('encryption', () => {
     it('verifies who the server is only when asked to, and then in full', () => {
       expect(tlsOptions({ tls: 'disabled' })).toBeUndefined()

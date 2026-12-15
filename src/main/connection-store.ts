@@ -17,6 +17,7 @@ interface Row {
   ca: string
   hue: number
   keep_history: number
+  read_only: number
 }
 
 /**
@@ -45,7 +46,8 @@ export class ConnectionStore {
         ca         TEXT NOT NULL DEFAULT '',
         hue        INTEGER NOT NULL DEFAULT 250,
         created_at INTEGER NOT NULL,
-        keep_history INTEGER NOT NULL DEFAULT 1
+        keep_history INTEGER NOT NULL DEFAULT 1,
+        read_only  INTEGER NOT NULL DEFAULT 0
       )
     `)
     // A file made by an earlier version has no column for the certificate authorities.
@@ -56,6 +58,10 @@ export class ConnectionStore {
     // Nor one for whether a connection keeps a history of what is run on it. Every connection did.
     if (!columns.some((column) => column.name === 'keep_history')) {
       this.db.exec('ALTER TABLE connections ADD COLUMN keep_history INTEGER NOT NULL DEFAULT 1')
+    }
+    // Nor one for whether a connection is read-only. None was.
+    if (!columns.some((column) => column.name === 'read_only')) {
+      this.db.exec('ALTER TABLE connections ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0')
     }
   }
 
@@ -83,13 +89,13 @@ export class ConnectionStore {
 
     this.db
       .prepare(
-        `INSERT INTO connections (id, name, driver, host, port, user, password, database, tls, ca, hue, created_at, keep_history)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO connections (id, name, driver, host, port, user, password, database, tls, ca, hue, created_at, keep_history, read_only)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            name = excluded.name, driver = excluded.driver, host = excluded.host,
            port = excluded.port, user = excluded.user, password = excluded.password,
            database = excluded.database, tls = excluded.tls, ca = excluded.ca, hue = excluded.hue,
-           keep_history = excluded.keep_history`,
+           keep_history = excluded.keep_history, read_only = excluded.read_only`,
       )
       .run(
         id,
@@ -105,6 +111,7 @@ export class ConnectionStore {
         input.hue,
         Date.now(),
         (input.keepHistory ?? (existing ? existing.keep_history !== 0 : true)) ? 1 : 0,
+        (input.readOnly ?? (existing ? existing.read_only !== 0 : false)) ? 1 : 0,
       )
 
     return this.toSaved(this.row(id)!)
@@ -129,6 +136,7 @@ export class ConnectionStore {
         database: row.database || undefined,
         tls: row.tls as TlsMode,
         ca: row.ca || undefined,
+        readOnly: row.read_only !== 0,
       },
     }
   }
@@ -170,6 +178,7 @@ export class ConnectionStore {
       hue: row.hue,
       hasPassword: row.password !== null || this.unsavedPasswords.has(row.id),
       keepHistory: row.keep_history !== 0,
+      readOnly: row.read_only !== 0,
     }
   }
 }

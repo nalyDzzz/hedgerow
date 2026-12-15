@@ -56,6 +56,7 @@ import {
   parameterNames,
   quoteIdentifier,
   quoteTable,
+  readOnlyRefusal,
   rowsAsSql,
   statementBody,
   tableQuery,
@@ -84,6 +85,8 @@ const FLAG_PART_OF_KEY = 16384
 const ER_QUERY_INTERRUPTED = 1317
 const ER_PARSE_ERROR = 1064
 const ER_UNKNOWN_SYSTEM_VARIABLE = 1193
+/** What the server says of a statement that would write in a read-only transaction. */
+const ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION = 1792
 /**
  * What the server says when a query cannot be counted inside another one: two
  * columns share a name, the server takes the query alone but not in brackets,
@@ -506,6 +509,21 @@ class MysqlSession implements DriverSession {
     this.escapes = (status & STATUS_NO_BACKSLASH_ESCAPES) === 0
   }
 
+  /** True when the session was opened read-only. */
+  private get readOnly(): boolean {
+    return this.params.readOnly === true
+  }
+
+  /**
+   * What a failure says. When the server refused a statement because the session
+   * is read-only, it says that first, in words that name the connection's setting.
+   */
+  private said(failure: MysqlError, otherwise: string, refused = 'so the server refused the statement'): string {
+    const said = failure.sqlMessage || failure.message || otherwise
+    if (!this.readOnly || failure.errno !== ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION) return said
+    return `This connection is read-only, ${refused}. It said: ${said}`
+  }
+
   async listDatabases(): Promise<string[]> {
     const rows = await this.internalQuery('SHOW DATABASES')
     return rows.map((row) => String(row[0]))
@@ -626,6 +644,9 @@ class MysqlSession implements DriverSession {
     const elapsed = () => Math.round((performance.now() - started) * 10) / 10
     try {
       this.assertOpen()
+      // What the server's read-only mode lets through, and would not stop, is not sent at all.
+      const refused = this.readOnly ? readOnlyRefusal(sql) : null
+      if (refused) throw new DriverError(refused, 'READ_ONLY')
       this.begin()
       await this.settle()
       const offset = Math.max(0, Math.floor(options.offset ?? 0))
@@ -681,7 +702,7 @@ class MysqlSession implements DriverSession {
       if (!this.closed) await this.settle().catch(() => {})
       return {
         kind: 'error',
-        message: failure.sqlMessage || failure.message || 'The statement failed.',
+        message: this.said(failure, 'The statement failed.'),
         code: failure.code,
         ...(this.closed ? { connectionLost: true } : {}),
         durationMs,
@@ -777,7 +798,10 @@ class MysqlSession implements DriverSession {
   }
 
   async explain(sql: string, options: ExplainOptions): Promise<ExplainResult> {
-    if (options.analyze && !options.confirmed && (!isQuery(sql) || locksRows(sql))) {
+    /** Measuring the statement would run it, and it does more than read. */
+    const measuresMore = options.analyze && (!isQuery(sql) || locksRows(sql))
+    // On a read-only session there is no question to ask: it is refused below.
+    if (measuresMore && !options.confirmed && !this.readOnly) {
       return {
         kind: 'unconfirmed',
         reason: locksRows(sql)
@@ -793,6 +817,13 @@ class MysqlSession implements DriverSession {
     let restore = null as string | null
     try {
       this.assertOpen()
+      if (measuresMore && this.readOnly) {
+        throw new DriverError(
+          'This connection is read-only, and Explain Analyze runs the statement to measure it. This one does more ' +
+            'than read.',
+          'READ_ONLY',
+        )
+      }
       if (!explainable(sql)) {
         throw new DriverError(
           'MySQL explains SELECT, TABLE, INSERT, REPLACE, UPDATE and DELETE statements. This statement is none of ' +
@@ -888,7 +919,11 @@ class MysqlSession implements DriverSession {
       }
       return {
         kind: 'error',
-        message: failure.sqlMessage || failure.message || 'The plan could not be made.',
+        message: this.said(
+          failure,
+          'The plan could not be made.',
+          'and MySQL does not plan a statement that would change data in a read-only session, even without running it',
+        ),
         code: failure.code,
         ...(this.closed ? { connectionLost: true } : {}),
         durationMs,
@@ -993,6 +1028,9 @@ class MysqlSession implements DriverSession {
     const insertIds: (string | null)[] = []
     try {
       this.assertOpen()
+      if (this.readOnly) {
+        throw new DriverError('This connection is read-only, so nothing can be saved through it.', 'READ_ONLY')
+      }
       this.begin()
       await this.settle()
 
@@ -1591,6 +1629,18 @@ export const mysqlDriver: Driver = {
     try {
       const rows = await queryRows(connection, 'SELECT VERSION(), DATABASE(), @@SESSION.sql_mode')
       const [version, database, mode] = rows[0] ?? []
+      if (params.readOnly) {
+        // Every transaction the session starts is then read-only, unless a statement asks otherwise, which the
+        // session does not send. A server that cannot do this does not get a session that could write instead.
+        await runCommand(connection, 'SET SESSION TRANSACTION READ ONLY').catch((error: MysqlError) => {
+          throw new DriverError(
+            `This connection is read-only, and the server could not open a session that way. It said: ${
+              error.sqlMessage || error.message
+            }`,
+            'READ_ONLY_UNAVAILABLE',
+          )
+        })
+      }
       return new MysqlSession(
         connection,
         params,

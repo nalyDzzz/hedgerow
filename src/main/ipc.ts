@@ -30,6 +30,8 @@ function paramsFromInput(input: ConnectionInput, store: ConnectionStore): Connec
     database: input.database.trim() || undefined,
     tls: input.tls,
     ca: input.ca || undefined,
+    // Tested the way it will connect: a server that cannot open a read-only session fails the test.
+    readOnly: input.readOnly,
   }
 }
 
