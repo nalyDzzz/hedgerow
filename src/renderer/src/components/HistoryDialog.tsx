@@ -207,6 +207,8 @@ function HistoryBrowser({ connectionId, onDone }: { connectionId: string; onDone
               aria-label="Remove from the history"
               onMouseDown={(event) => event.stopPropagation()}
               onDoubleClick={(event) => event.stopPropagation()}
+              // Enter or Space on the button removes, and must not reach the list, where Enter inserts.
+              onKeyDown={(event) => event.stopPropagation()}
               onClick={() => void remove(item)}
               className={cn(
                 'flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground',
