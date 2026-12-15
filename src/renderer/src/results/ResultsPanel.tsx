@@ -358,7 +358,10 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const related = useMemo(() => {
     if (!rowsResult) return undefined
     const keys = Object.values(schemas ?? {}).flatMap((schema) => schema.foreignKeys)
-    const ways = relatedRows(rowsResult.columns, keys)
+    const tables = Object.entries(schemas ?? {}).flatMap(([database, schema]) =>
+      schema.tables.map((table) => ({ database, table: table.name })),
+    )
+    const ways = relatedRows(rowsResult.columns, keys, tables)
     const labels = relatedLabels(ways)
     return ways.map((way, index) => ({ way, label: labels[index] }))
   }, [rowsResult, schemas])

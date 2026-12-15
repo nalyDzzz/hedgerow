@@ -17,42 +17,80 @@ export interface RelatedRows {
   target: TableRef & { columns: string[] }
 }
 
-/** True when two names are the same table or database. MySQL may keep them in lower case, whatever was typed. */
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-const sameTable = (a: TableRef, b: TableRef) => same(a.database, b.database) && same(a.table, b.table)
+/** Column names are the same in any case in MySQL. */
+const sameColumn = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+const tableId = (ref: TableRef) => JSON.stringify([ref.database, ref.table])
+const sameTable = (a: TableRef, b: TableRef) => a.database === b.database && a.table === b.table
+
+/**
+ * Names a table by the name its database lists it under. Table and database
+ * names are told apart by case where the server does, such as `stock` and
+ * `STOCK` on Linux. Where it does not, the result and the keys may spell a name
+ * in different cases, so a name listed in no case of its own is matched in any
+ * case, when that finds one table.
+ */
+function listing(tables: TableRef[]): (ref: TableRef) => string {
+  const exact = new Set(tables.map(tableId))
+  const loose = new Map<string, string[]>()
+  for (const table of tables) {
+    const id = tableId(table)
+    loose.set(id.toLowerCase(), [...(loose.get(id.toLowerCase()) ?? []), id])
+  }
+  return (ref) => {
+    const id = tableId(ref)
+    if (exact.has(id)) return id
+    const found = loose.get(id.toLowerCase())
+    return found?.length === 1 ? found[0] : id
+  }
+}
 
 /**
  * The result column that shows a column of a table, or -1. A result that shows
  * a table twice, as a join of it to itself can, has no one column for it.
  */
-function columnOf(columns: ResultColumn[], table: TableRef, column: string): number {
+function columnOf(columns: ResultColumn[], sources: (string | null)[], table: string, column: string): number {
   const found = columns.flatMap((each, index) =>
-    each.source && sameTable(each.source, table) && same(each.source.column, column) ? [index] : [],
+    each.source && sources[index] === table && sameColumn(each.source.column, column) ? [index] : [],
   )
   return found.length === 1 ? found[0] : -1
+}
+
+/**
+ * The result columns that hold all of a key's columns, or null. They have to come
+ * from one row of the table: a join of a table to itself may show one column of
+ * a key from each side, and the two together are no key's values.
+ */
+function keyColumns(columns: ResultColumn[], sources: (string | null)[], table: string, names: string[]): number[] | null {
+  const found = names.map((name) => columnOf(columns, sources, table, name))
+  if (found.some((index) => index < 0)) return null
+  return new Set(found.map((index) => columns[index].table)).size === 1 ? found : null
 }
 
 /**
  * Every way the rows of a result lead to other rows: for each foreign key whose
  * columns all show in the result, to the rows it points at, and for each that
  * points at columns that all show in it, back from those rows. Keys a table
- * holds come first, each way in the order of the keys.
+ * holds come first, each way in the order of the keys. `tables` are the tables
+ * of the databases read, by the names they are listed under.
  */
-export function relatedRows(columns: ResultColumn[], keys: ForeignKeyInfo[]): RelatedRows[] {
+export function relatedRows(columns: ResultColumn[], keys: ForeignKeyInfo[], tables: TableRef[]): RelatedRows[] {
+  const listed = listing(tables)
+  const sources = columns.map((column) => (column.source ? listed(column.source) : null))
   const out: RelatedRows[] = []
   const back: RelatedRows[] = []
   const seen = new Set<string>()
   for (const key of keys) {
-    const id = JSON.stringify([key.table.database.toLowerCase(), key.table.table.toLowerCase(), key.name])
+    const holder = listed(key.table)
+    const id = JSON.stringify([holder, key.name])
     // The same key read with two databases is one key.
     if (seen.has(id)) continue
     seen.add(id)
-    const holding = key.columns.map((column) => columnOf(columns, key.table, column))
-    if (holding.every((index) => index >= 0)) {
+    const holding = keyColumns(columns, sources, holder, key.columns)
+    if (holding) {
       out.push({ key, direction: 'out', columns: holding, target: { ...key.references, columns: key.references.columns } })
     }
-    const pointedAt = key.references.columns.map((column) => columnOf(columns, key.references, column))
-    if (pointedAt.every((index) => index >= 0)) {
+    const pointedAt = keyColumns(columns, sources, listed(key.references), key.references.columns)
+    if (pointedAt) {
       back.push({ key, direction: 'in', columns: pointedAt, target: { ...key.table, columns: key.columns } })
     }
   }
