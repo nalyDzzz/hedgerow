@@ -819,6 +819,21 @@ describe.skipIf(!port)('mysql driver', () => {
       expect(rows(await session.execute('SELECT COUNT(*) FROM many', options)).rows).toEqual([[50]])
     })
 
+    it('refuses CSV rows before sending an insert, even in an open transaction', async () => {
+      await readOnly.execute('START TRANSACTION', options)
+      try {
+        const outcome = await readOnly.importRows({
+          table: { database: DB, table: 'many' },
+          columns: ['n'],
+          rows: [['123']],
+        })
+        expect(outcome).toMatchObject({ ok: false, code: 'READ_ONLY' })
+        expect(rows(await readOnly.execute('SELECT n FROM many WHERE n = 123', options)).rows).toEqual([])
+      } finally {
+        await readOnly.execute('ROLLBACK', options)
+      }
+    })
+
     it('saves nothing from the grid', async () => {
       const outcome = await readOnly.applyEdits([`UPDATE \`${DB}\`.\`things\` SET \`name\` = 'saved' WHERE \`id\` = 1`])
       expect(outcome).toMatchObject({ ok: false, code: 'READ_ONLY' })

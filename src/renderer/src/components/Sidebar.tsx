@@ -272,16 +272,16 @@ function TableNode({
               <TextCursorInput />
               Rename…
             </ContextMenuItem>
+            {!view && (
+              <ContextMenuItem
+                disabled={fixed}
+                onSelect={() => setSchemaDialog({ kind: 'import', connectionId, database, table: table.name })}
+              >
+                <FileUp />
+                Import CSV…
+              </ContextMenuItem>
+            )}
           </Changes>
-          {!view && (
-            <ContextMenuItem
-              disabled={system}
-              onSelect={() => setSchemaDialog({ kind: 'import', connectionId, database, table: table.name })}
-            >
-              <FileUp />
-              Import CSV…
-            </ContextMenuItem>
-          )}
           <ContextMenuSeparator />
           <Changes readOnly={readOnly}>
             {!view && (
@@ -542,14 +542,14 @@ function DatabaseNode({
               <Table2 />
               New table…
             </ContextMenuItem>
+            <ContextMenuItem
+              disabled={SYSTEM_DATABASES.has(database) || readOnly}
+              onSelect={() => setSchemaDialog({ kind: 'import', connectionId, database, table: null })}
+            >
+              <FileUp />
+              Import CSV…
+            </ContextMenuItem>
           </Changes>
-          <ContextMenuItem
-            disabled={SYSTEM_DATABASES.has(database)}
-            onSelect={() => setSchemaDialog({ kind: 'import', connectionId, database, table: null })}
-          >
-            <FileUp />
-            Import CSV…
-          </ContextMenuItem>
           <ContextMenuItem onSelect={() => setSchemaDialog({ kind: 'diagram', connectionId, database })}>
             <Network />
             Show diagram

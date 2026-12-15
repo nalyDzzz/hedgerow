@@ -1090,7 +1090,7 @@ export function ResultsGrid({
           return
         }
         // Clearing acts on one cell. With more selected, it would be unclear which.
-        if (multiple) return
+        if (!editing || multiple) return
         if (isNew(selected.row)) {
           // Clearing a cell of a new row takes its value away again, which leaves it to the table.
           if (!isChanged(selected)) return

@@ -1408,6 +1408,9 @@ class MysqlSession implements DriverSession {
   }
 
   async importRows(request: ImportRows): Promise<ImportOutcome> {
+    if (this.readOnly) {
+      return { ok: false, code: 'READ_ONLY', message: 'This connection is read-only, so rows cannot be imported.' }
+    }
     if (request.rows.length === 0) return { ok: true, inserted: 0 }
     // Worked out first, so that rows which cannot be written fail before anything runs.
     const columns = await this.importColumns(request.table, request.columns)
