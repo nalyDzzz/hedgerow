@@ -35,6 +35,7 @@ import type {
   TableInfo,
   TableRef,
   TableView,
+  TransactionStep,
   ViewChange,
 } from '@shared/driver'
 import { DriverError } from '../error'
@@ -89,6 +90,13 @@ const ER_UNKNOWN_SYSTEM_VARIABLE = 1193
 const ER_SP_DOES_NOT_EXIST = 1305
 /** The savepoint a save sets inside a transaction it did not open, to take back its own statements only. */
 const SAVEPOINT = 'hedgerow_save'
+/** The statement for each thing `transaction` is asked to do. */
+const TRANSACTION_STATEMENTS: Record<TransactionStep, string> = {
+  commit: 'COMMIT',
+  rollback: 'ROLLBACK',
+  manual: 'SET autocommit = 0',
+  autocommit: 'SET autocommit = 1',
+}
 /** What the server says of a statement that would write in a read-only transaction. */
 const ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION = 1792
 /**
@@ -1208,6 +1216,30 @@ class MysqlSession implements DriverSession {
           : {}),
       }
     }
+  }
+
+  async transaction(step: TransactionStep): Promise<StatementResult> {
+    // SET autocommit = 1 commits the transaction that is open. Asked here, not taken from the last answer,
+    // since a transaction can have been opened by something the tab never saw the end of.
+    if (step === 'autocommit' && !this.closed) {
+      await this.settle().catch(() => {})
+      this.statusIsCurrent = false
+      if (await this.transactionOpen(false)) {
+        return {
+          kind: 'error',
+          message:
+            'Turning auto-commit on would commit the transaction that is open. Commit it or roll it back ' +
+            'first, then turn auto-commit on.',
+          code: 'IN_TRANSACTION',
+          durationMs: 0,
+          database: this.currentDatabase,
+          transaction: true,
+          backslashEscapes: this.escapes,
+          ...this.commitMode(),
+        }
+      }
+    }
+    return this.execute(TRANSACTION_STATEMENTS[step], { rowLimit: 1 })
   }
 
   async describeTable(table: TableRef): Promise<TableDesign> {

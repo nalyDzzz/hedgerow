@@ -111,6 +111,7 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
       changeView: (sessionId, view, change) => host.call('changeView', sessionId, view, change),
       planEdits: (sessionId, request) => host.call('planEdits', sessionId, request),
       applyEdits: (sessionId, statements) => host.call('applyEdits', sessionId, statements),
+      transaction: (sessionId, step) => host.call('transaction', sessionId, step),
       rowsAsSql: (sessionId, request) => host.call('rowsAsSql', sessionId, request),
       describeTable: (sessionId, table) => host.call('describeTable', sessionId, table),
       planSchemaChange: (sessionId, change) => host.call('planSchemaChange', sessionId, change),

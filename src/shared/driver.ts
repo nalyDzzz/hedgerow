@@ -422,6 +422,14 @@ export interface RowsAsSql {
   tables?: string[]
 }
 
+/**
+ * What `DriverSession.transaction` is asked to do: commit or roll back the
+ * session's transaction, or set whether the session commits each statement by
+ * itself, `autocommit`, or keeps what changes data in a transaction until it is
+ * committed, `manual`.
+ */
+export type TransactionStep = 'commit' | 'rollback' | 'manual' | 'autocommit'
+
 /** The outcome of saving changes. A save that is not `ok` changed nothing, unless it says otherwise in `notUndone`. */
 export type SaveResult =
   | {
@@ -728,6 +736,16 @@ export interface DriverSession {
    * commits a transaction it did not open.
    */
   applyEdits(statements: string[]): Promise<SaveResult>
+  /**
+   * Commits or rolls back the session's transaction, or changes whether the
+   * session commits each statement by itself, with the statement the database
+   * has for it. The result says how the session stands after it, as
+   * `execute`'s does. Turning `autocommit` back on while a transaction is open
+   * is refused, with the code `IN_TRANSACTION`: a database commits the
+   * transaction then, and nothing is committed without being asked. Never
+   * rejects for SQL errors.
+   */
+  transaction(step: TransactionStep): Promise<StatementResult>
   /**
    * Writes rows out as SQL for a person to copy: INSERT statements that would
    * add them to the table their columns are stored in, or a WHERE clause that
