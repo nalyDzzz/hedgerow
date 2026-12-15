@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import type { RanStatement } from '@shared/api'
@@ -111,6 +114,36 @@ describe('query history', () => {
       )
       .all('local', 'SELECT 1', 'shop', 'SELECT 1', 0)
     expect(JSON.stringify(plan)).toContain('USING INDEX history_by_statement')
+  })
+
+  it('does not wait for the disk to save the history in a write-ahead log, and the rest still does', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'hedgerow-history-'))
+    try {
+      const db = new DatabaseSync(join(folder, 'app.db'))
+      db.exec('PRAGMA journal_mode = WAL')
+      const store = new HistoryStore(db)
+      const exec = vi.spyOn(db, 'exec')
+      store.record([ran('SELECT 1')])
+      expect(exec.mock.calls.map(([sql]) => sql)).toEqual([
+        'PRAGMA synchronous = NORMAL',
+        'BEGIN',
+        'COMMIT',
+        'PRAGMA synchronous = 2',
+      ])
+      expect(db.prepare('PRAGMA synchronous').get()).toEqual({ synchronous: 2 })
+      expect(sqlOf(store)).toEqual(['SELECT 1'])
+      db.close()
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('waits for the disk without a write-ahead log, which a power cut could otherwise damage', () => {
+    const db = new DatabaseSync(':memory:')
+    const store = new HistoryStore(db)
+    const exec = vi.spyOn(db, 'exec')
+    store.record([ran('SELECT 1')])
+    expect(exec.mock.calls.map(([sql]) => sql)).toEqual(['BEGIN', 'COMMIT'])
   })
 
   it('leaves out an empty statement and one too long to look for again', () => {

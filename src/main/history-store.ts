@@ -138,7 +138,16 @@ export class HistoryStore {
     // made each save slower the fuller the history was. Only the start of the statement is in it, so
     // that a long one is not stored twice.
     db.exec(`CREATE INDEX IF NOT EXISTS history_by_statement ON history (connection_id, substr(sql, 1, ${INDEXED}))`)
+    this.waitsForDisk = (db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode !== 'wal'
   }
+
+  /**
+   * Whether saving the history waits until the disk has it. With a write-ahead log it does not:
+   * a power cut can then lose the last statements saved, but never the file, nor what the saved
+   * connections and kept tabs that share it have saved, which still wait. Without one it waits,
+   * since a power cut at the wrong moment could otherwise damage the file.
+   */
+  private readonly waitsForDisk: boolean
 
   /** Keeps statements that ran just now, in the order they ran. */
   record(statements: RanStatement[], now = Date.now()): void {
@@ -163,6 +172,10 @@ export class HistoryStore {
          SELECT id FROM history WHERE connection_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
        )`,
     )
+    const synchronous = this.waitsForDisk
+      ? null
+      : Number((this.db.prepare('PRAGMA synchronous').get() as { synchronous: number }).synchronous)
+    if (synchronous !== null) this.db.exec('PRAGMA synchronous = NORMAL')
     this.db.exec('BEGIN')
     try {
       for (const ran of kept) {
@@ -177,6 +190,8 @@ export class HistoryStore {
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
+    } finally {
+      if (synchronous !== null) this.db.exec(`PRAGMA synchronous = ${synchronous}`)
     }
   }
 
