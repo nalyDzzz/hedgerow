@@ -340,6 +340,84 @@ export interface TableInfo {
 }
 
 /**
+ * The code a database keeps and runs by itself, which MySQL calls stored
+ * programs: procedures and functions, triggers that run when rows change, and
+ * events that run on a schedule.
+ */
+export type ProgramKind = 'procedure' | 'function' | 'trigger' | 'event'
+
+/** A procedure, function, trigger or event, named in full. A procedure and a function may have the same name. */
+export interface ProgramRef {
+  database: string
+  kind: ProgramKind
+  name: string
+}
+
+export interface ParameterInfo {
+  name: string
+  /** Which way the value goes: into the routine, out of it, or both. A function's are all `in`. */
+  mode: 'in' | 'out' | 'inout'
+  /** Full declared type, e.g. `varchar(20)`. */
+  dataType: string
+}
+
+/** A procedure or a function. */
+export interface RoutineInfo {
+  kind: 'procedure' | 'function'
+  name: string
+  parameters: ParameterInfo[]
+  /** The type a function returns. Absent for a procedure. */
+  returns?: string
+  /** Empty when it has none. */
+  comment: string
+}
+
+export interface TriggerInfo {
+  kind: 'trigger'
+  name: string
+  /** The table whose rows set it off. It is in the trigger's own database. */
+  table: string
+  timing: 'before' | 'after'
+  /** The change to a row that sets it off. */
+  event: 'insert' | 'update' | 'delete'
+}
+
+export interface EventInfo {
+  kind: 'event'
+  name: string
+  /** When it runs, in words fit to show a person: `every 1 day`, `at 2026-01-01 03:00:00`. */
+  schedule: string
+  /** False while it is switched off. It does not run until it is switched on again. */
+  enabled: boolean
+  /** Empty when it has none. */
+  comment: string
+}
+
+export type ProgramInfo = RoutineInfo | TriggerInfo | EventInfo
+
+/**
+ * What a database holds, as the schema tree and autocomplete show it. Each kind
+ * of thing has a list of its own, so that more kinds can be added beside them.
+ */
+export interface DatabaseInfo {
+  /** Its tables and views, with their columns, by name. */
+  tables: TableInfo[]
+  /** Its procedures, functions, triggers and events, by name. Empty for a database that keeps none. */
+  programs: ProgramInfo[]
+}
+
+/**
+ * Statements written for a procedure, function, trigger or event, to be shown
+ * in a tab and changed there before they are run.
+ */
+export interface ProgramScript {
+  /** In the order to run them. */
+  statements: string[]
+  /** What to know before running them, in sentences fit to show a person as-is. */
+  notes: string[]
+}
+
+/**
  * A column as its table declares it. The type, the default and `extra` are
  * text in the database's own SQL: the app shows them and hands them back, and
  * only the driver reads them.
@@ -438,6 +516,7 @@ export type SchemaChange =
   /** Deletes every row and keeps the table. */
   | { kind: 'truncate'; table: TableRef }
   | { kind: 'drop'; table: TableRef; view: boolean }
+  | { kind: 'dropProgram'; program: ProgramRef }
 
 export interface SchemaPlan {
   /** The statements that make the change, in the order to run them. Empty when there is nothing to change. */
@@ -460,8 +539,8 @@ export interface DriverSession {
    */
   readonly backslashEscapes: boolean
   listDatabases(): Promise<string[]>
-  /** Tables and views of one database, with their columns. */
-  describeDatabase(database: string): Promise<TableInfo[]>
+  /** What one database holds: its tables and views with their columns, and its stored programs. */
+  describeDatabase(database: string): Promise<DatabaseInfo>
   setDatabase(database: string): Promise<void>
   /** Runs exactly one statement. Never rejects for SQL errors; returns an `ErrorResult`. */
   execute(sql: string, options: ExecuteOptions): Promise<StatementResult>
@@ -515,6 +594,19 @@ export interface DriverSession {
    * a column with no type.
    */
   planSchemaChange(change: SchemaChange): Promise<SchemaPlan>
+  /**
+   * The statements that make a procedure, function, trigger or event again as
+   * it is now, complete enough to run as they are, for it to be changed and
+   * made again. The last one makes it. A database that cannot replace one in
+   * place drops it first. Runs nothing. Rejects when the server does not show
+   * this user its definition.
+   */
+  programSource(program: ProgramRef): Promise<ProgramScript>
+  /**
+   * The statements that run a procedure, or a function, with a placeholder for
+   * each value it takes, which fails until a value is put in its place. Runs nothing.
+   */
+  programCall(program: ProgramRef): Promise<ProgramScript>
   /** Ends the session. A statement it is still running is interrupted first, not left to finish unseen. */
   close(): Promise<void>
 }

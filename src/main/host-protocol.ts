@@ -4,16 +4,18 @@
  */
 import type {
   ConnectionParams,
+  DatabaseInfo,
   DriverId,
   EditRequest,
   ExecuteOptions,
+  ProgramRef,
+  ProgramScript,
   RowCount,
   SaveResult,
   SchemaChange,
   SchemaPlan,
   StatementResult,
   TableDesign,
-  TableInfo,
   TableRef,
   TableView,
   ViewChange,
@@ -33,7 +35,7 @@ export interface HostMethods {
   /** False for a session that is gone or whose connection has failed. */
   usable(sessionId: string): boolean
   listDatabases(sessionId: string): string[]
-  describeDatabase(sessionId: string, database: string): TableInfo[]
+  describeDatabase(sessionId: string, database: string): DatabaseInfo
   setDatabase(sessionId: string, database: string): void
   execute(sessionId: string, sql: string, options: ExecuteOptions): StatementResult
   countRows(sessionId: string, sql: string): RowCount
@@ -44,6 +46,8 @@ export interface HostMethods {
   applyEdits(sessionId: string, statements: string[]): SaveResult
   describeTable(sessionId: string, table: TableRef): TableDesign
   planSchemaChange(sessionId: string, change: SchemaChange): SchemaPlan
+  programSource(sessionId: string, program: ProgramRef): ProgramScript
+  programCall(sessionId: string, program: ProgramRef): ProgramScript
 }
 
 export type HostMethod = keyof HostMethods

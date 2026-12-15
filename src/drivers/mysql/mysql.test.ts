@@ -14,6 +14,8 @@ import type {
   ConnectionParams,
   DriverSession,
   EditRequest,
+  ProgramKind,
+  ProgramRef,
   ResultColumn,
   RowChange,
   RowsResult,
@@ -250,7 +252,7 @@ describe.skipIf(!port)('mysql driver', () => {
   })
 
   it('describes tables, columns and keys', async () => {
-    const tables = await session.describeDatabase(DB)
+    const { tables } = await session.describeDatabase(DB)
     expect(tables.map((t) => t.name)).toEqual(['many', 'things'])
 
     const things = tables.find((t) => t.name === 'things')!
@@ -267,7 +269,7 @@ describe.skipIf(!port)('mysql driver', () => {
   it('is not limited by a previous row cap when describing', async () => {
     await session.execute('SELECT n FROM many', { rowLimit: 1 })
     expect((await session.listDatabases()).length).toBeGreaterThan(1)
-    expect(await session.describeDatabase(DB)).toHaveLength(2)
+    expect((await session.describeDatabase(DB)).tables).toHaveLength(2)
   })
 
   it('tracks the selected database across USE', async () => {
@@ -1595,7 +1597,7 @@ describe.skipIf(!port)('mysql driver', () => {
 
       await carryOut({ kind: 'drop', table: ref('scrap_notes'), view: true })
       await carryOut({ kind: 'drop', table: ref('scrap heap'), view: false })
-      const left = await session.describeDatabase(SHAPES)
+      const left = (await session.describeDatabase(SHAPES)).tables
       expect(left.map((table) => table.name)).not.toEqual(expect.arrayContaining(['scrap heap', 'scrap_notes']))
     })
 
@@ -1667,6 +1669,205 @@ describe.skipIf(!port)('mysql driver', () => {
       await expect(session.planSchemaChange({ kind: 'alter', table: ref('kitchen_parent'), before, after })).rejects.toThrow(
         '`code` has no type.',
       )
+    })
+  })
+
+  describe('stored programs', () => {
+    const PROGRAMS = 'hedgerow_driver_programs'
+    /** What the sample shop holds besides its tables, as written for the mysql client. */
+    const SCRIPT = readFileSync(join(import.meta.dirname, 'testdata/programs.sql'), 'utf8')
+    const DEFINITIONS = SCRIPT.split(/^DELIMITER .*$/m)[1]
+      .split(/;;\s*$/m)
+      .map((each) => each.trim())
+      .filter(Boolean)
+
+    async function run(sql: string, on: DriverSession = session) {
+      const result = await on.execute(sql, options)
+      expect(result, sql).not.toMatchObject({ kind: 'error' })
+      return result
+    }
+    const ref = (kind: ProgramKind, name: string): ProgramRef => ({ database: PROGRAMS, kind, name })
+    /** The definition the server gives, which is what making one again has to bring back. */
+    async function shown(program: ProgramRef) {
+      const answer = rows(await run(`SHOW CREATE ${program.kind} \`${PROGRAMS}\`.\`${program.name}\``)).rows[0]
+      return { sqlMode: answer[1], definition: answer[program.kind === 'event' ? 3 : 2] }
+    }
+
+    beforeAll(async () => {
+      await run(`DROP DATABASE IF EXISTS ${PROGRAMS}`)
+      await run(`CREATE DATABASE ${PROGRAMS}`)
+      await session.setDatabase(PROGRAMS)
+      await run('CREATE TABLE products (id INT UNSIGNED PRIMARY KEY, price DECIMAL(10, 2) NOT NULL)')
+      await run('CREATE TABLE orders (id BIGINT UNSIGNED PRIMARY KEY, customer_id INT UNSIGNED, status VARCHAR(20), total DECIMAL(12, 2), placed_at DATETIME)')
+      await run("INSERT INTO orders VALUES (1, 7, 'paid', 12.50, '2026-01-02 03:04:05'), (2, 7, 'pending', 3.00, '2026-02-01 00:00:00')")
+      for (const definition of DEFINITIONS) await run(definition)
+    })
+
+    afterAll(async () => {
+      await session.execute(`DROP DATABASE IF EXISTS ${PROGRAMS}`, options)
+      await session.setDatabase(DB)
+    })
+
+    it('lists them with what the tree shows of each, by name', async () => {
+      const { tables, programs } = await session.describeDatabase(PROGRAMS)
+      expect(tables.map((table) => table.name)).toEqual(['orders', 'products'])
+      expect(programs).toEqual([
+        {
+          kind: 'procedure',
+          name: 'customer_orders',
+          parameters: [
+            { name: 'p_customer_id', mode: 'in', dataType: 'int unsigned' },
+            { name: 'p_status', mode: 'in', dataType: 'varchar(20)' },
+          ],
+          comment: 'Orders of one customer, newest first. A NULL status means every order.',
+        },
+        {
+          kind: 'function',
+          name: 'order_total',
+          parameters: [{ name: 'p_order_id', mode: 'in', dataType: 'bigint unsigned' }],
+          returns: 'decimal(12,2)',
+          comment: 'What the items of an order add up to.',
+        },
+        {
+          kind: 'procedure',
+          name: 'refund_order',
+          parameters: [
+            { name: 'p_order_id', mode: 'in', dataType: 'bigint unsigned' },
+            { name: 'p_refunded', mode: 'out', dataType: 'decimal(12,2)' },
+          ],
+          comment: 'Marks an order refunded, and gives back what it came to.',
+        },
+        { kind: 'trigger', name: 'products_price_check', table: 'products', timing: 'before', event: 'update' },
+        {
+          kind: 'event',
+          name: 'deactivate_idle_customers',
+          schedule: 'every 1 day',
+          enabled: false,
+          comment: 'Switched off. Marks customers with no order in a year as inactive.',
+        },
+      ])
+    })
+
+    it.each([
+      ['procedure', 'customer_orders'],
+      ['function', 'order_total'],
+      ['trigger', 'products_price_check'],
+      ['event', 'deactivate_idle_customers'],
+    ] as const)('writes statements that make the %s %s again as it was, from any database', async (kind, name) => {
+      const program = ref(kind, name)
+      const before = await shown(program)
+      const script = await session.programSource(program)
+      expect(script.statements).toHaveLength(2)
+      expect(script.statements[0]).toBe(`DROP ${kind.toUpperCase()} IF EXISTS \`${PROGRAMS}\`.\`${name}\``)
+      expect(script.statements[1]).toContain(`${kind.toUpperCase()} \`${PROGRAMS}\`.\`${name}\``)
+      // Nothing else to know when it was made by this user, under this session's sql_mode.
+      expect(script.notes).toHaveLength(2)
+      expect(script.notes[1]).toMatch(/If the CREATE fails/)
+
+      // From another database, which has a table of the same name as the trigger's.
+      await session.setDatabase(DB)
+      await run('CREATE TABLE IF NOT EXISTS products (id INT PRIMARY KEY, price DECIMAL(10, 2))')
+      try {
+        for (const statement of script.statements) await run(statement)
+      } finally {
+        await run('DROP TABLE products')
+        await session.setDatabase(PROGRAMS)
+      }
+      expect(await shown(program)).toEqual(before)
+      // And nothing was made in the database the session was on.
+      const { programs } = await session.describeDatabase(DB)
+      expect(programs.filter((each) => each.name === name)).toEqual([])
+    })
+
+    it('says what making one again would not keep: its sql_mode, and its place among triggers', async () => {
+      await run('SET @mode_before = @@SESSION.sql_mode')
+      await run("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',ANSI_QUOTES')")
+      await run('CREATE PROCEDURE quoted_names() SELECT "id" FROM products')
+      await run('SET SESSION sql_mode = @mode_before')
+      const quoted = await session.programSource(ref('procedure', 'quoted_names'))
+      expect(quoted.notes.join(' ')).toMatch(/another sql_mode .* SET SESSION sql_mode = '[A-Z_,]*ANSI_QUOTES[A-Z_,]*' first/)
+
+      await run('CREATE TRIGGER products_price_round BEFORE UPDATE ON products FOR EACH ROW SET NEW.price = ROUND(NEW.price, 1)')
+      const first = await session.programSource(ref('trigger', 'products_price_check'))
+      expect(first.notes.join(' ')).toMatch(/Another trigger runs before an update of `products` after this one/)
+      const last = await session.programSource(ref('trigger', 'products_price_round'))
+      expect(last.notes).toHaveLength(2)
+      await run(`DROP TRIGGER products_price_round`)
+      await run(`DROP PROCEDURE quoted_names`)
+    })
+
+    it('says when making one again needs a privilege this user lacks, because someone else defined it', async () => {
+      const user = 'hedgerow_programs_test'
+      await run(`DROP USER IF EXISTS '${user}'@'%'`)
+      await run(`CREATE USER '${user}'@'%' IDENTIFIED BY 'not-a-secret'`)
+      await run(`GRANT ALL ON \`${PROGRAMS}\`.* TO '${user}'@'%'`)
+      const other = await mysqlDriver.connect({ ...params, user, password: 'not-a-secret', database: PROGRAMS })
+      try {
+        // Allowed to run it and to drop it, but not to read how somebody else wrote it.
+        await expect(other.programSource(ref('procedure', 'customer_orders'))).rejects.toThrow(
+          /does not show this user how `customer_orders` is defined/,
+        )
+        await run(`GRANT SHOW_ROUTINE ON *.* TO '${user}'@'%'`)
+        const script = await other.programSource(ref('procedure', 'customer_orders'))
+        expect(script.notes.join(' ')).toMatch(/Its definer is .*SET_ANY_DEFINER/)
+        // Made by this user, there is nothing to say.
+        await run('CREATE PROCEDURE mine() SELECT 1', other)
+        expect((await other.programSource(ref('procedure', 'mine'))).notes).toHaveLength(2)
+        await run('DROP PROCEDURE mine', other)
+      } finally {
+        await other.close()
+        await run(`DROP USER '${user}'@'%'`)
+      }
+    })
+
+    it('passes on the server’s words for one that is not there', async () => {
+      await expect(session.programSource(ref('procedure', 'no_such_thing'))).rejects.toThrow(/does not exist/)
+    })
+
+    it('writes a call that fails until values are put in, and then runs', async () => {
+      const call = await session.programCall(ref('procedure', 'customer_orders'))
+      expect(call.statements).toEqual([
+        `CALL \`${PROGRAMS}\`.\`customer_orders\`(\n  p_customer_id /* int unsigned */,\n  p_status /* varchar(20) */\n)`,
+      ])
+      expect(await session.execute(call.statements[0], options)).toMatchObject({ kind: 'error', code: 'ER_BAD_FIELD_ERROR' })
+      const filled = call.statements[0].replace('p_customer_id', '7').replace('p_status', "'paid'")
+      expect(rows(await run(filled)).rows.map((row) => row[0])).toEqual([1])
+
+      const refund = await session.programCall(ref('procedure', 'refund_order'))
+      expect(refund.statements).toEqual([
+        `CALL \`${PROGRAMS}\`.\`refund_order\`(\n  p_order_id /* bigint unsigned */,\n  @p_refunded /* OUT decimal(12,2) */\n)`,
+        'SELECT @p_refunded',
+      ])
+      await run(refund.statements[0].replace('p_order_id', '1'))
+      expect(rows(await run(refund.statements[1])).rows).toEqual([['12.50']])
+
+      const total = await session.programCall(ref('function', 'order_total'))
+      expect(total.statements).toEqual([
+        `SELECT \`${PROGRAMS}\`.\`order_total\`(p_order_id /* bigint unsigned */) AS \`order_total\``,
+      ])
+      // The function reads a table this database does not have, and the server says so: it ran.
+      expect(await session.execute(total.statements[0].replace('p_order_id', '1'), options)).toMatchObject({
+        kind: 'error',
+        code: 'ER_NO_SUCH_TABLE',
+      })
+
+      await expect(session.programCall(ref('trigger', 'products_price_check'))).rejects.toThrow(/runs by itself/)
+    })
+
+    it('drops each kind, and the tree no longer shows it', async () => {
+      for (const [kind, name] of [
+        ['procedure', 'customer_orders'],
+        ['function', 'order_total'],
+        ['trigger', 'products_price_check'],
+        ['event', 'deactivate_idle_customers'],
+      ] as const) {
+        const plan = await session.planSchemaChange({ kind: 'dropProgram', program: ref(kind, name) })
+        expect(plan.statements).toEqual([`DROP ${kind.toUpperCase()} \`${PROGRAMS}\`.\`${name}\``])
+        expect(plan.warnings[0]).toMatch(/cannot be undone/)
+        for (const statement of plan.statements) await run(statement)
+      }
+      const { programs } = await session.describeDatabase(PROGRAMS)
+      expect(programs.map((program) => program.name)).toEqual(['refund_order'])
     })
   })
 })

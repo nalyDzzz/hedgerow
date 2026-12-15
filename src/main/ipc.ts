@@ -110,6 +110,8 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
       applyEdits: (sessionId, statements) => host.call('applyEdits', sessionId, statements),
       describeTable: (sessionId, table) => host.call('describeTable', sessionId, table),
       planSchemaChange: (sessionId, change) => host.call('planSchemaChange', sessionId, change),
+      programSource: (sessionId, program) => host.call('programSource', sessionId, program),
+      programCall: (sessionId, program) => host.call('programCall', sessionId, program),
     },
 
     updates: {
