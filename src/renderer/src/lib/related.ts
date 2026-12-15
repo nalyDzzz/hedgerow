@@ -100,16 +100,17 @@ function columnsNote(related: RelatedRows): string {
 
 /**
  * What a menu calls each way: `Go to customers row` for a key followed from the
- * rows that hold it, `orders` for the rows that point back. When two ways reach
- * one table, each says by which columns.
+ * rows that hold it, and `orders (customer_id)` for the rows that point back,
+ * by the columns that point. A key followed out says by which columns only
+ * when another key reaches the same table.
  */
 export function relatedLabels(all: RelatedRows[]): string[] {
   return all.map((related) => {
+    if (related.direction === 'in') return `${related.target.table} (${columnsNote(related)})`
     const twin = all.some(
-      (other) => other !== related && other.direction === related.direction && sameTable(other.target, related.target),
+      (other) => other !== related && other.direction === 'out' && sameTable(other.target, related.target),
     )
-    const note = twin ? ` (${columnsNote(related)})` : ''
-    return related.direction === 'out' ? `Go to ${related.target.table} row${note}` : `${related.target.table}${note}`
+    return `Go to ${related.target.table} row${twin ? ` (${columnsNote(related)})` : ''}`
   })
 }
 

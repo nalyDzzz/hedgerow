@@ -41,7 +41,7 @@ describe('related rows', () => {
       ['out', 'orders_customer_fk', [1], { database: 'shop', table: 'customers', columns: ['id'] }],
       ['in', 'order_items_order_fk', [0], { database: 'shop', table: 'order_items', columns: ['order_id'] }],
     ])
-    expect(relatedLabels(found)).toEqual(['Go to customers row', 'order_items'])
+    expect(relatedLabels(found)).toEqual(['Go to customers row', 'order_items (order_id)'])
   })
 
   it('needs every column of the key in the result, by the table it is stored in', () => {
@@ -72,7 +72,7 @@ describe('related rows', () => {
       ['out', [1]],
       ['in', [0]],
     ])
-    expect(relatedLabels(found)).toEqual(['Go to staff row', 'staff'])
+    expect(relatedLabels(found)).toEqual(['Go to staff row', 'staff (manager_id)'])
   })
 
   it('leaves out a table the result shows twice, and a key read twice', () => {
