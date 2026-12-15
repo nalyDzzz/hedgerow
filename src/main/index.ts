@@ -61,7 +61,10 @@ function createWindow(): void {
 
   if (!app.isPackaged) {
     window.webContents.on('before-input-event', (_event, input) => {
-      if (input.type === 'keyDown' && input.key === 'F12') window.webContents.toggleDevTools()
+      // F12 alone: Ctrl+F12 opens the list of a result's columns.
+      if (input.type === 'keyDown' && input.key === 'F12' && !input.control && !input.meta && !input.alt && !input.shift) {
+        window.webContents.toggleDevTools()
+      }
     })
   }
 

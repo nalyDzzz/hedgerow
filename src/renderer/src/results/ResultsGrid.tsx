@@ -27,9 +27,12 @@ import {
   Ban,
   CircleDashed,
   ClipboardList,
+  Columns3,
   Copy,
   CopyPlus,
   Eraser,
+  Eye,
+  EyeOff,
   Funnel,
   FunnelX,
   KeyRound,
@@ -37,6 +40,8 @@ import {
   Lock,
   PanelRight,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Trash2,
   Undo2,
@@ -52,6 +57,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/menu'
+import type { ColumnChange, ColumnLayout } from '@/lib/columns'
 import { toTsv, type TextFormat } from '@/lib/extract'
 import { copyText, formatBytes, formatCount, isBinary } from '@/lib/format'
 import { canOrder } from '@/lib/order'
@@ -83,6 +89,8 @@ const CHAR_WIDTH = 7.25
 const MAX_CELL_CHARS = 300
 /** A click with the key that selects a column from its header instead of ordering by it. */
 const MOD_CLICK = isMac ? '⌘-click' : 'Ctrl+click'
+/** How close to an edge of the columns that scroll a dragged header scrolls them. */
+const SCROLL_EDGE = 28
 
 function estimateWidth(column: ResultColumn, rows: Row[], index: number): number {
   let chars = Math.max(column.name.length + (column.primaryKey ? 3 : 1), column.dbType.length * 0.85)
@@ -140,10 +148,14 @@ interface GridRowProps {
   /** What the database holds for this row. Absent for a row that is not in it yet. */
   row: Row | undefined
   columns: ResultColumn[]
+  /** The columns drawn, by their place in the result, from the left. */
+  shown: number[]
+  /** How many of the columns drawn, from the left, are pinned there. */
+  pinned: number
   cellStyles: CSSProperties[]
   /** The column of the cell the keyboard is on, when it is in this row, or -1. */
   selectedCol: number
-  /** The first and last columns of this row that are selected, or -1 for both when none is. */
+  /** Where the first and last columns of this row that are selected are drawn, or -1 for both when none is. */
   from: number
   to: number
   /** More than one cell is selected, in this row or others. */
@@ -165,6 +177,8 @@ const GridRow = memo(function GridRow({
   top,
   row,
   columns,
+  shown,
+  pinned,
   cellStyles,
   selectedCol,
   from,
@@ -201,18 +215,21 @@ const GridRow = memo(function GridRow({
       >
         {row === undefined ? '+' : first + index + 1}
       </div>
-      {columns.map((column, col) => {
+      {shown.map((col, position) => {
+        const column = columns[col]
         const changed = edits !== undefined && col in edits
         const value = changed ? edits[col] : row?.[col]
         return (
           <div
             key={col}
             role="gridcell"
-            aria-selected={col >= from && col <= to}
+            aria-selected={position >= from && position <= to}
             data-col={col}
             data-selected={col === selectedCol}
-            data-in-range={(multiple && col >= from && col <= to) || undefined}
+            data-in-range={(multiple && position >= from && position <= to) || undefined}
             data-changed={(changed && row !== undefined) || undefined}
+            data-pinned={position < pinned || undefined}
+            data-pin-edge={position === pinned - 1 || undefined}
             className={cn('grid-cell', column.kind === 'number' && value != null && 'cell-number')}
             style={cellStyles[col]}
           >
@@ -331,6 +348,63 @@ function Shortcut({ children }: { children: string }) {
   return <span className="ml-auto pl-6 text-[11px] text-faint">{children}</span>
 }
 
+interface HeaderMenuProps {
+  /** The columns it acts on, by their place in the result. */
+  columns: number[]
+  /** How many columns the result has. */
+  everyColumn: number
+  drawn: ColumnLayout
+  onArrange(change: ColumnChange): void
+  onManageColumns?(): void
+  onCloseAutoFocus(event: Event): void
+}
+
+/** What a right-click on a column's header offers: hiding it, pinning it, and the list of every column. */
+function HeaderMenu({ columns, everyColumn, drawn, onArrange, onManageColumns, onCloseAutoFocus }: HeaderMenuProps) {
+  const pinned = columns.every((col) => {
+    const at = drawn.positionOf(col)
+    return at >= 0 && at < drawn.pinned
+  })
+  const noun = columns.length > 1 ? `${columns.length} columns` : 'column'
+  const every = Array.from({ length: everyColumn }, (_, col) => col)
+  return (
+    <ContextMenuContent onCloseAutoFocus={onCloseAutoFocus}>
+      <ContextMenuItem
+        // The last column on show stays.
+        disabled={columns.length >= drawn.count}
+        onSelect={() => onArrange({ kind: 'show', columns, shown: false })}
+      >
+        <EyeOff />
+        Hide {noun}
+      </ContextMenuItem>
+      <ContextMenuItem onSelect={() => onArrange({ kind: 'pin', columns, pinned: !pinned })}>
+        {pinned ? <PinOff /> : <Pin />}
+        {pinned ? 'Unpin' : 'Pin'} {noun}
+      </ContextMenuItem>
+      {(drawn.count < everyColumn || drawn.pinned > 0 || onManageColumns) && <ContextMenuSeparator />}
+      {drawn.count < everyColumn && (
+        <ContextMenuItem onSelect={() => onArrange({ kind: 'show', columns: every, shown: true })}>
+          <Eye />
+          Show every column
+        </ContextMenuItem>
+      )}
+      {drawn.pinned > 0 && (
+        <ContextMenuItem onSelect={() => onArrange({ kind: 'pin', columns: every, pinned: false })}>
+          <PinOff />
+          Unpin every column
+        </ContextMenuItem>
+      )}
+      {onManageColumns && (
+        <ContextMenuItem onSelect={onManageColumns}>
+          <Columns3 />
+          Columns…
+          <Shortcut>{shortcut(MOD, 'F12')}</Shortcut>
+        </ContextMenuItem>
+      )}
+    </ContextMenuContent>
+  )
+}
+
 /** The ways a selection can be copied besides plain text: the text formats, and SQL the driver writes. */
 export type CopyFormat = TextFormat | 'insert' | 'where'
 
@@ -409,6 +483,17 @@ interface ResultsGridProps {
   related?: { way: RelatedRows; label: string }[]
   /** Asks to open the rows one way leads to from a row, which hold these values in the way's target columns. */
   onRelated?(way: RelatedRows, values: CellValue[]): void
+  /**
+   * Where the columns are drawn: which are shown, in what order, and how many
+   * are pinned at the left. Selecting, moving with the keys and copying go by it.
+   */
+  columnLayout: ColumnLayout
+  /** Asks to hide, pin or move columns, from a header. */
+  onArrange?(change: ColumnChange): void
+  /** Asks to open the list of columns, where one is found, hidden, moved or pinned. */
+  onManageColumns?(): void
+  /** Changes when something outside the grid asks it to bring the selected cell into view. */
+  revealRequest?: number
 }
 
 export function ResultsGrid({
@@ -435,6 +520,10 @@ export function ResultsGrid({
   onCopyAs,
   related = [],
   onRelated,
+  columnLayout: drawn,
+  onArrange,
+  onManageColumns,
+  revealRequest,
 }: ResultsGridProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const [editor, setEditor] = useState<(CellRef & { initial: string; typed: boolean }) | null>(null)
@@ -444,6 +533,14 @@ export function ResultsGrid({
   const revealNext = useRef(false)
   /** True from the press that starts dragging a column's edge until the next press on a header. */
   const draggedEdge = useRef(false)
+  /** True from letting go of a header that was dragged to move its column until the next press on a header. */
+  const movedHeader = useRef(false)
+  /** The column a header was dragged to, before or after, while one is dragged. */
+  const [headerDrag, setHeaderDrag] = useState<{ col: number; beside: number; after: boolean } | null>(null)
+  /** The column whose header was right-clicked, for the menu that opened on it. */
+  const [headerMenu, setHeaderMenu] = useState<number | null>(null)
+  /** Set when Columns… in a header's menu was chosen, so that the list keeps the keyboard. */
+  const managingColumns = useRef(false)
   /** Ends the drag that is selecting cells, while one is. */
   const endDrag = useRef<(() => void) | null>(null)
   const { rows } = result
@@ -458,7 +555,7 @@ export function ResultsGrid({
   const layout = useMemo(() => rowLayout(rows.length, added.length, visible), [rows.length, added.length, visible])
   const { rowAt, positionOf } = layout
   const total = layout.count
-  const block = selectedBlock(selected, layout, result.columns.length)
+  const block = selectedBlock(selected, layout, drawn)
   const multiple = block !== null && blockSize(block) > 1
   /** The rows stand in an order made here, so a row's number no longer says where it is. */
   const moved = sortsLoaded && Boolean(sort)
@@ -477,12 +574,22 @@ export function ResultsGrid({
   )
 
   const table = useTable({ features, columns, data: rows, columnResizeMode: 'onChange' })
+  // In the order of the result. The columns are drawn in the order `drawn` gives.
   const headers = table.getHeaderGroups()[0]?.headers ?? []
   const widths = headers.map((header) => header.getSize())
   // Rows on a later page go on from the number the page starts at.
   const first = result.offset ?? 0
   const gutter = Math.max(GUTTER_WIDTH, Math.ceil(20 + String(first + rows.length).length * CHAR_WIDTH))
-  const gridWidth = gutter + widths.reduce((sum, width) => sum + width, 0)
+  /** Where each column drawn starts, by position, counted from the end of the row numbers. */
+  const starts: number[] = []
+  let drawnWidth = 0
+  for (const col of drawn.shown) {
+    starts.push(drawnWidth)
+    drawnWidth += widths[col]
+  }
+  /** How much of the width the pinned columns take, which the rest scroll under. */
+  const pinnedWidth = drawn.pinned > 0 ? starts[drawn.pinned - 1] + widths[drawn.shown[drawn.pinned - 1]] : 0
+  const gridWidth = gutter + drawnWidth
 
   const virtualizer = useVirtualizer({
     count: total,
@@ -498,10 +605,17 @@ export function ResultsGrid({
   widths.forEach((width, index) => {
     sizeVars[`--w-${index}`] = `${width}px`
   })
-  const cellStyles = useMemo<CSSProperties[]>(
-    () => result.columns.map((_, index) => ({ width: `var(--w-${index})` })),
-    [result.columns],
-  )
+  const cellStyles = useMemo<CSSProperties[]>(() => {
+    const styles: CSSProperties[] = result.columns.map((_, index) => ({ width: `var(--w-${index})` }))
+    // A pinned column stays where it is drawn while the rest scroll under it. Its place is
+    // worked out from the widths in CSS, so that resizing a column still re-renders no rows.
+    let left = 'var(--gutter-width)'
+    drawn.shown.slice(0, drawn.pinned).forEach((col) => {
+      styles[col] = { ...styles[col], left: `calc(${left})` }
+      left = `${left} + var(--w-${col})`
+    })
+    return styles
+  }, [result.columns, drawn])
 
   const isNew = (row: number) => row >= rows.length
   /**
@@ -523,28 +637,33 @@ export function ResultsGrid({
     const position = positionOf(cell.row)
     if (position >= 0) virtualizer.scrollToIndex(position, { align: 'auto' })
     const element = scroller.current
-    if (!element) return
-    const left = widths.slice(0, cell.col).reduce((sum, width) => sum + width, 0)
+    const at = drawn.positionOf(cell.col)
+    // A pinned column is always in view, and a hidden one never is.
+    if (!element || at < drawn.pinned) return
+    const left = starts[at]
     const right = left + widths[cell.col]
     const visible = element.clientWidth - gutter
-    if (left < element.scrollLeft) element.scrollLeft = left
+    if (left < element.scrollLeft + pinnedWidth) element.scrollLeft = left - pinnedWidth
     else if (right > element.scrollLeft + visible) element.scrollLeft = right - visible
   }
 
-  const lastColumn = result.columns.length - 1
+  /** Where the last column is drawn. Columns are counted where they are drawn, so hidden ones are skipped. */
+  const lastColumn = drawn.count - 1
   const clampPosition = (position: number) => Math.min(Math.max(position, 0), total - 1)
-  const clampColumn = (col: number) => Math.min(Math.max(col, 0), lastColumn)
+  const clampColumn = (position: number) => Math.min(Math.max(position, 0), lastColumn)
+  /** The column the keyboard is on, where it is drawn, or the first one when it is hidden. */
+  const focusColumn = (selection: CellSelection) => Math.max(drawn.positionOf(selection.col), 0)
 
   /** Selects the cell at a position in the grid, or the nearest one there is. */
-  const selectAt = (position: number, col: number) => {
-    const next = { row: rowAt(clampPosition(position)), col: clampColumn(col) }
+  const selectAt = (position: number, colPosition: number) => {
+    const next = { row: rowAt(clampPosition(position)), col: drawn.colAt(clampColumn(colPosition)) }
     onSelect(next)
     reveal(next)
   }
 
   /** Where a selection was started from: its other corner, or the cell the keyboard is on when that is hidden. */
   const anchorOf = (selection: CellSelection): CellRef =>
-    selection.anchor && positionOf(selection.anchor.row) >= 0
+    selection.anchor && positionOf(selection.anchor.row) >= 0 && drawn.positionOf(selection.anchor.col) >= 0
       ? selection.anchor
       : { row: selection.row, col: selection.col }
 
@@ -553,11 +672,11 @@ export function ResultsGrid({
    * one there is, and stretches the selection to it from where it was started.
    * Whole rows or columns stay whole.
    */
-  const extendTo = (position: number, col: number) => {
+  const extendTo = (position: number, colPosition: number) => {
     if (!selected) return
     const next: CellSelection = {
       row: rowAt(clampPosition(position)),
-      col: clampColumn(col),
+      col: drawn.colAt(clampColumn(colPosition)),
       anchor: anchorOf(selected),
       whole: selected.whole,
     }
@@ -568,11 +687,12 @@ export function ResultsGrid({
   /** True when a cell, or with `wholeRow` its row, is in the selection. */
   const inSelection = (cell: CellRef, wholeRow: boolean) => {
     const position = positionOf(cell.row)
+    const at = drawn.positionOf(cell.col)
     return (
       block !== null &&
       position >= block.top &&
       position <= block.bottom &&
-      (wholeRow ? block.left === 0 && block.right === lastColumn : cell.col >= block.left && cell.col <= block.right)
+      (wholeRow ? block.left === 0 && block.right === lastColumn : at >= block.left && at <= block.right)
     )
   }
 
@@ -580,14 +700,15 @@ export function ResultsGrid({
   const copiedCells = (): CopiedCells => {
     if (!block) return { columns: [], rows: [], unset: false }
     let unset = false
-    const values = blockValues(block, layout, rows, staged).map((row) =>
+    // What is copied is what the block shows: the columns on show, in the order they are drawn.
+    const values = blockValues(block, layout, drawn, rows, staged).map((row) =>
       row.map((value) => {
         if (value !== undefined) return value
         unset = true
         return ''
       }),
     )
-    return { columns: blockColumns(block).map((col) => result.columns[col]), rows: values, unset }
+    return { columns: blockColumns(block, drawn).map((col) => result.columns[col]), rows: values, unset }
   }
 
   /**
@@ -601,19 +722,35 @@ export function ResultsGrid({
   }
 
   /**
+   * Where the column under the pointer is drawn, or the nearest one. Over the
+   * pinned columns while the rest are scrolled sideways, it is the first of the
+   * rest in view unless `intoPinned`, so that a drag that started among them
+   * scrolls them back before it reaches the pinned ones.
+   */
+  const columnAtX = (clientX: number, intoPinned: boolean): number => {
+    const element = scroller.current
+    if (!element || drawn.count === 0) return 0
+    const onScreen = Math.max(clientX - element.getBoundingClientRect().left, gutter) - gutter
+    const x =
+      onScreen < pinnedWidth && (intoPinned || element.scrollLeft === 0)
+        ? onScreen
+        : Math.max(onScreen, pinnedWidth) + element.scrollLeft
+    let position = 0
+    while (position < lastColumn && x >= starts[position] + widths[drawn.colAt(position)]) position += 1
+    return position
+  }
+
+  /**
    * The cell under the pointer: its row by where it is drawn, and its column.
    * Past an edge of the rows, or over the header or the row numbers that cover
    * some of them, it is the nearest one in view.
    */
-  const pointAt = (clientX: number, clientY: number): { position: number; col: number } | null => {
+  const pointAt = (clientX: number, clientY: number, intoPinned: boolean): { position: number; col: number } | null => {
     const element = scroller.current
     if (!element || total === 0) return null
     const box = element.getBoundingClientRect()
     const y = Math.max(clientY - box.top, HEADER_HEIGHT) - HEADER_HEIGHT + element.scrollTop
-    const x = Math.max(clientX - box.left, gutter) - gutter + element.scrollLeft
-    let col = 0
-    for (let right = widths[0]; col < lastColumn && x >= right; right += widths[col]) col += 1
-    return { position: clampPosition(Math.floor(y / ROW_HEIGHT)), col }
+    return { position: clampPosition(Math.floor(y / ROW_HEIGHT)), col: drawn.colAt(columnAtX(clientX, intoPinned)) }
   }
 
   /**
@@ -625,8 +762,11 @@ export function ResultsGrid({
   const startDrag = (anchor: CellRef, whole: CellSelection['whole'], from: CellRef, pointer: { x: number; y: number }) => {
     endDrag.current?.()
     let reached = `${from.row}:${from.col}`
+    // Started on a pinned column, the drag reaches the other pinned ones where they are. Started on
+    // one of the rest, it scrolls them back first, past the columns that are under the pinned ones.
+    const intoPinned = drawn.positionOf(anchor.col) < drawn.pinned
     const follow = () => {
-      const point = pointAt(pointer.x, pointer.y)
+      const point = pointAt(pointer.x, pointer.y, intoPinned)
       if (!point) return
       const row = whole === 'columns' ? from.row : rowAt(point.position)
       const col = whole === 'rows' ? from.col : point.col
@@ -642,7 +782,8 @@ export function ResultsGrid({
       const box = element.getBoundingClientRect()
       const beyond = (at: number, low: number, high: number) => (at < low ? at - low : at > high ? at - high : 0)
       const down = whole === 'columns' ? 0 : beyond(pointer.y, box.top + HEADER_HEIGHT, box.bottom)
-      const across = whole === 'rows' ? 0 : beyond(pointer.x, box.left + gutter, box.right)
+      const across =
+        whole === 'rows' ? 0 : beyond(pointer.x, box.left + gutter + (intoPinned ? 0 : pinnedWidth), box.right)
       if (down !== 0 || across !== 0) {
         element.scrollTop += speed(down)
         element.scrollLeft += speed(across)
@@ -670,6 +811,67 @@ export function ResultsGrid({
   // A drag outlives nothing: the grid may be replaced while the button is still down.
   useEffect(() => () => endDrag.current?.(), [])
 
+  /**
+   * Follows a press on a header. Dragged sideways, its column moves: it goes
+   * before or after the column it is let go over, whichever half of it the
+   * pointer is on, and is pinned when that column is pinned. Near either edge
+   * of the columns that scroll, they scroll. Let go where it started, the press
+   * is a click.
+   */
+  const startHeaderDrag = (col: number, startX: number) => {
+    if (!onArrange) return
+    endDrag.current?.()
+    let pointerX = startX
+    let dragging = false
+    let target: { beside: number; after: boolean } | null = null
+    const aim = () => {
+      const element = scroller.current
+      if (!element) return
+      const position = columnAtX(pointerX, true)
+      const beside = drawn.colAt(position)
+      const scrolled = position < drawn.pinned ? 0 : element.scrollLeft
+      const left = element.getBoundingClientRect().left + gutter + starts[position] - scrolled
+      const after = pointerX > left + widths[beside] / 2
+      target = beside === col ? null : { beside, after }
+      setHeaderDrag({ col, beside: target?.beside ?? col, after })
+    }
+    let frame = requestAnimationFrame(function scroll() {
+      const element = scroller.current
+      if (!element) return
+      if (dragging) {
+        const box = element.getBoundingClientRect()
+        const low = box.left + gutter + pinnedWidth + SCROLL_EDGE
+        const high = box.right - SCROLL_EDGE
+        const past = pointerX < low ? pointerX - low : pointerX > high ? pointerX - high : 0
+        const before = element.scrollLeft
+        if (past !== 0) element.scrollLeft += Math.sign(past) * Math.min(Math.abs(past) / 2 + 2, 30)
+        if (element.scrollLeft !== before) aim()
+      }
+      frame = requestAnimationFrame(scroll)
+    })
+    const move = (event: globalThis.MouseEvent) => {
+      if (event.buttons === 0) return stop(false)
+      pointerX = event.clientX
+      if (!dragging && Math.abs(pointerX - startX) < 5) return
+      dragging = true
+      aim()
+    }
+    const stop = (drop: boolean) => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', letGo)
+      endDrag.current = null
+      if (!dragging) return
+      setHeaderDrag(null)
+      movedHeader.current = true
+      if (drop && target) onArrange({ kind: 'move', column: col, ...target })
+    }
+    const letGo = () => stop(true)
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', letGo)
+    endDrag.current = () => stop(false)
+  }
+
   /** Selects whole columns from a header: the one pressed, or with `extend` from where the selection started to it. */
   const selectColumns = (col: number, extend: boolean, pointer: { x: number; y: number }) => {
     if (total === 0) return
@@ -684,7 +886,10 @@ export function ResultsGrid({
   const selectAll = () => {
     if (total === 0) return
     const position = selected ? positionOf(selected.row) : -1
-    const focus = selected && position >= 0 ? { row: selected.row, col: selected.col } : { row: rowAt(0), col: 0 }
+    const focus =
+      selected && position >= 0 && drawn.positionOf(selected.col) >= 0
+        ? { row: selected.row, col: selected.col }
+        : { row: rowAt(0), col: drawn.colAt(0) }
     onSelect({ ...focus, whole: 'all' })
   }
 
@@ -713,16 +918,16 @@ export function ResultsGrid({
     revealNext.current = false
     reveal(selected)
     if (wanted) scroller.current?.focus({ preventScroll: true })
-    // Runs when the selection moves or a row is added, not on every render.
+    // Runs when the selection moves, a row is added or the cell is asked for, not on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.row, selected?.col, total])
+  }, [selected?.row, selected?.col, total, revealRequest])
 
   const finishEdit = ({ value, move, refocus }: EditOutcome) => {
     if (!editor) return
     const cell = { row: editor.row, col: editor.col }
     setEditor(null)
     if (value !== undefined) onStage(cell, value)
-    if (move) selectAt(positionOf(cell.row), cell.col + move)
+    if (move) selectAt(positionOf(cell.row), drawn.positionOf(cell.col) + move)
     // Not after a click elsewhere: the focus belongs to whatever was clicked.
     if (refocus) scroller.current?.focus({ preventScroll: true })
   }
@@ -754,7 +959,12 @@ export function ResultsGrid({
     const onNumber = !cellElement && target.closest('.grid-gutter') !== null
     if (!line || (!cellElement && !onNumber)) return
     // A row number keeps the keyboard in the column it was in.
-    const cell = { row: Number(line.dataset.row), col: cellElement ? Number(cellElement.dataset.col) : (selected?.col ?? 0) }
+    const col = cellElement
+      ? Number(cellElement.dataset.col)
+      : selected && drawn.positionOf(selected.col) >= 0
+        ? selected.col
+        : drawn.colAt(0)
+    const cell = { row: Number(line.dataset.row), col }
     const whole = onNumber ? ('rows' as const) : undefined
 
     // With Ctrl (Cmd on a Mac), a value of a foreign key opens the row it points at.
@@ -786,12 +996,18 @@ export function ResultsGrid({
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (!selected || total === 0) return
     const mod = event.ctrlKey || event.metaKey
+    // Ctrl+F12, as in DataGrip, opens the list of columns.
+    if (event.key === 'F12' && mod && !event.altKey && !event.shiftKey && onManageColumns) {
+      event.preventDefault()
+      onManageColumns()
+      return
+    }
+    if (!selected || total === 0) return
     const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 0) / ROW_HEIGHT) - 2)
-    // The keys move through the rows that are on show, in the order they are drawn.
+    // The keys move through the rows and columns that are on show, in the order they are drawn.
     let row = Math.max(positionOf(selected.row), 0)
-    let { col } = selected
+    let col = focusColumn(selected)
 
     if (mod && event.key.toLowerCase() === 'c') {
       event.preventDefault()
@@ -840,7 +1056,7 @@ export function ResultsGrid({
         if (mod) row = 0
         break
       case 'End':
-        col = result.columns.length - 1
+        col = lastColumn
         if (mod) row = total - 1
         break
       case 'Enter':
@@ -885,18 +1101,36 @@ export function ResultsGrid({
     else selectAt(row, col)
   }
 
-  const editorStyle = (cell: CellRef): CSSProperties => ({
-    top: HEADER_HEIGHT + positionOf(cell.row) * ROW_HEIGHT,
-    left: gutter + widths.slice(0, cell.col).reduce((sum, width) => sum + width, 0),
+  /**
+   * Where the box that edits a cell goes. The box for a pinned column is drawn
+   * in a layer that stays at the left as the rest scroll, so its place is
+   * counted from below the header and from the left edge of the grid.
+   */
+  const editorStyle = (cell: CellRef, pinned: boolean): CSSProperties => ({
+    top: (pinned ? 0 : HEADER_HEIGHT) + positionOf(cell.row) * ROW_HEIGHT,
+    left: gutter + (starts[drawn.positionOf(cell.col)] ?? 0),
     width: widths[cell.col],
     height: ROW_HEIGHT,
   })
 
   const menuCell =
-    selected && selected.row < rows.length + added.length && positionOf(selected.row) >= 0
+    selected &&
+    selected.row < rows.length + added.length &&
+    positionOf(selected.row) >= 0 &&
+    drawn.positionOf(selected.col) >= 0
       ? { row: selected.row, col: selected.col }
       : null
   const menuNew = menuCell !== null && isNew(menuCell.row)
+
+  /**
+   * The columns a header's menu acts on: the one it was opened on, or every
+   * column of the selection when whole columns are selected and it is one of them.
+   */
+  const headerColumns = (col: number): number[] => {
+    const at = drawn.positionOf(col)
+    const wholeColumns = block !== null && multiple && block.top === 0 && block.bottom === total - 1
+    return wholeColumns && at >= block.left && at <= block.right ? blockColumns(block, drawn) : [col]
+  }
   const menuValue = menuCell ? shown(menuCell) : undefined
   // A value has to fit a one-line condition, and a binary one is only known by its first bytes.
   const canFilter = menuValue !== undefined && !isBinary(menuValue) && !needsRoom(menuValue)
@@ -917,7 +1151,7 @@ export function ResultsGrid({
       role="grid"
       tabIndex={0}
       aria-rowcount={total}
-      aria-colcount={result.columns.length}
+      aria-colcount={drawn.count}
       aria-readonly={!editing}
       className="h-full overflow-auto bg-background outline-none"
       style={sizeVars as CSSProperties}
@@ -938,116 +1172,174 @@ export function ResultsGrid({
             onMouseDown={handleMouseDown}
             onDoubleClick={handleDoubleClick}
           >
-            <div
-              role="row"
-              className="sticky top-0 z-20 flex border-b border-border bg-card"
-              style={{ height: HEADER_HEIGHT, width: 'var(--grid-width)', minWidth: '100%' }}
-            >
-              <div
-                className="sticky left-0 z-10 shrink-0 border-r border-border bg-card hover:bg-muted"
-                style={{ width: gutter }}
-                title={`Select every cell (${shortcut(MOD, 'A')})`}
-                onMouseDown={(event) => event.button === 0 && selectAll()}
-              />
-              {headers.map((header, index) => {
-                const column = result.columns[index]
-                const fixed = editing !== undefined && !editing.editable.includes(index)
-                const name = column.table ? `${column.table}.${column.name}` : column.name
-                // Only a column the table stores can be put after ORDER BY by its name. The rows that
-                // are loaded can be ordered by any column whose values are loaded whole.
-                const sortable = onSort !== undefined && (sortsLoaded ? canOrder(column) : column.source !== undefined)
-                const sorted = sort?.column === index ? sort.direction : undefined
-                const Arrow = sorted === 'desc' ? ArrowDown : ArrowUp
-                return (
+            <ContextMenu>
+              <ContextMenuTrigger
+                asChild
+                disabled={!onArrange}
+                // The menu is about the column whose header was right-clicked.
+                onContextMenu={(event) => {
+                  const header = (event.target as HTMLElement).closest<HTMLElement>('[data-header]')
+                  if (!header) return event.preventDefault()
+                  setHeaderMenu(Number(header.dataset.header))
+                }}
+              >
+                <div
+                  role="row"
+                  className="sticky top-0 z-20 flex border-b border-border bg-card"
+                  style={{ height: HEADER_HEIGHT, width: 'var(--grid-width)', minWidth: '100%' }}
+                >
                   <div
-                    key={header.id}
-                    role="columnheader"
-                    aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}
-                    data-in-range={(multiple && block && index >= block.left && index <= block.right) || undefined}
-                    className={cn(
-                      'relative flex shrink-0 flex-col justify-center border-r border-border px-2.5',
-                      sortable && 'hover:bg-muted',
-                    )}
-                    style={cellStyles[index]}
-                    title={
-                      (fixed ? `${name}. This column cannot be edited here.` : name) +
-                      (sortable
-                        ? sorted === 'asc'
-                          ? '\nClick to order from the highest down.'
-                          : sorted === 'desc'
-                            ? sortsLoaded
-                              ? '\nClick to put the rows back in the order they were loaded in.'
-                              : '\nClick to take the order away.'
-                            : sortsLoaded
-                              ? '\nClick to order the loaded rows by it. The database is not asked again.'
-                              : '\nClick to order the rows by it.'
-                        : onSort !== undefined && sortsLoaded
-                          ? '\nOnly the start of a binary value is loaded, so the rows cannot be ordered by it here.'
-                          : '') +
-                      `\n${MOD_CLICK} to select the column, Shift+click to select the columns up to it.`
-                    }
-                    onMouseDown={(event) => {
-                      draggedEdge.current = false
-                      // With a key held, a header selects its column instead of ordering by it.
-                      if (event.button === 0 && (event.ctrlKey || event.metaKey || event.shiftKey)) {
-                        selectColumns(index, event.shiftKey, { x: event.clientX, y: event.clientY })
-                      }
-                    }}
-                    // Letting go of a column's edge over its header is the end of a drag, not a click on it.
-                    onClick={
-                      sortable
-                        ? (event) =>
-                            !draggedEdge.current &&
-                            !(event.ctrlKey || event.metaKey || event.shiftKey) &&
-                            onSort(index)
-                        : undefined
-                    }
-                  >
-                    <div className="flex items-center gap-1 text-[12px] font-medium leading-tight">
-                      {column.primaryKey && <KeyRound className="size-3 shrink-0 text-tint" aria-label="Primary key" />}
-                      <span className="truncate">{column.name}</span>
-                      {keyAt(index) && (
-                        <span
-                          className="shrink-0 text-faint"
-                          title={`Points at ${keysOf(index).map(({ way }) => way.target.table).join(' and ')}. ${MOD_CLICK} a value to open its row.`}
-                        >
-                          <Link2 className="size-3" aria-label="Foreign key" />
-                        </span>
-                      )}
-                      {fixed && <Lock className="size-2.5 shrink-0 text-faint" aria-label="Cannot be edited" />}
-                      {sorted && (
-                        <Arrow
-                          className="size-3 shrink-0 text-foreground"
-                          strokeWidth={2.5}
-                          aria-label={sorted === 'asc' ? 'Ordered from the lowest up' : 'Ordered from the highest down'}
+                    className="sticky left-0 z-10 shrink-0 border-r border-border bg-card hover:bg-muted"
+                    style={{ width: gutter }}
+                    title={`Select every cell (${shortcut(MOD, 'A')})`}
+                    onMouseDown={(event) => event.button === 0 && selectAll()}
+                  />
+                  {drawn.shown.map((index, position) => {
+                    const header = headers[index]
+                    const column = result.columns[index]
+                    const fixed = editing !== undefined && !editing.editable.includes(index)
+                    const name = column.table ? `${column.table}.${column.name}` : column.name
+                    // Only a column the table stores can be put after ORDER BY by its name. The rows that
+                    // are loaded can be ordered by any column whose values are loaded whole.
+                    const sortable = onSort !== undefined && (sortsLoaded ? canOrder(column) : column.source !== undefined)
+                    const sorted = sort?.column === index ? sort.direction : undefined
+                    const Arrow = sorted === 'desc' ? ArrowDown : ArrowUp
+                    const pinned = position < drawn.pinned
+                    const dropping = headerDrag !== null && headerDrag.beside === index && headerDrag.col !== index
+                    return (
+                      <div
+                        key={header.id}
+                        role="columnheader"
+                        aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}
+                        data-header={index}
+                        data-in-range={(multiple && block && position >= block.left && position <= block.right) || undefined}
+                        data-pinned={pinned || undefined}
+                        data-pin-edge={position === drawn.pinned - 1 || undefined}
+                        className={cn(
+                          'relative flex shrink-0 flex-col justify-center border-r border-border px-2.5',
+                          sortable && 'hover:bg-muted',
+                          pinned && 'sticky z-[5] bg-card',
+                          headerDrag?.col === index && 'opacity-50',
+                        )}
+                        style={cellStyles[index]}
+                        title={
+                          (fixed ? `${name}. This column cannot be edited here.` : name) +
+                          (sortable
+                            ? sorted === 'asc'
+                              ? '\nClick to order from the highest down.'
+                              : sorted === 'desc'
+                                ? sortsLoaded
+                                  ? '\nClick to put the rows back in the order they were loaded in.'
+                                  : '\nClick to take the order away.'
+                                : sortsLoaded
+                                  ? '\nClick to order the loaded rows by it. The database is not asked again.'
+                                  : '\nClick to order the rows by it.'
+                            : onSort !== undefined && sortsLoaded
+                              ? '\nOnly the start of a binary value is loaded, so the rows cannot be ordered by it here.'
+                              : '') +
+                          `\n${MOD_CLICK} to select the column, Shift+click to select the columns up to it.` +
+                          (onArrange ? '\nDrag to move the column. Right-click to hide or pin it.' : '')
+                        }
+                        onMouseDown={(event) => {
+                          draggedEdge.current = false
+                          movedHeader.current = false
+                          if (event.button !== 0) return
+                          // With a key held, a header selects its column instead of ordering by it.
+                          if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                            selectColumns(index, event.shiftKey, { x: event.clientX, y: event.clientY })
+                          } else {
+                            startHeaderDrag(index, event.clientX)
+                          }
+                        }}
+                        // Letting go of a column's edge over its header is the end of a drag, not a click on it,
+                        // and so is letting go of a header that was dragged to move its column.
+                        onClick={
+                          sortable
+                            ? (event) =>
+                                !draggedEdge.current &&
+                                !movedHeader.current &&
+                                !(event.ctrlKey || event.metaKey || event.shiftKey) &&
+                                onSort(index)
+                            : undefined
+                        }
+                      >
+                        <div className="flex items-center gap-1 text-[12px] font-medium leading-tight">
+                          {column.primaryKey && <KeyRound className="size-3 shrink-0 text-tint" aria-label="Primary key" />}
+                          <span className="truncate">{column.name}</span>
+                          {keyAt(index) && (
+                            <span
+                              className="shrink-0 text-faint"
+                              title={`Points at ${keysOf(index).map(({ way }) => way.target.table).join(' and ')}. ${MOD_CLICK} a value to open its row.`}
+                            >
+                              <Link2 className="size-3" aria-label="Foreign key" />
+                            </span>
+                          )}
+                          {fixed && <Lock className="size-2.5 shrink-0 text-faint" aria-label="Cannot be edited" />}
+                          {sorted && (
+                            <Arrow
+                              className="size-3 shrink-0 text-foreground"
+                              strokeWidth={2.5}
+                              aria-label={sorted === 'asc' ? 'Ordered from the lowest up' : 'Ordered from the highest down'}
+                            />
+                          )}
+                        </div>
+                        <div className="truncate font-mono text-[10px] leading-tight tracking-wide text-faint">
+                          {column.dbType}
+                        </div>
+                        {dropping && (
+                          // Where the column being dragged goes when it is let go.
+                          <div
+                            className={cn(
+                              'pointer-events-none absolute top-0 z-20 h-full w-[3px] bg-tint',
+                              headerDrag.after ? '-right-[2px]' : '-left-[1px]',
+                            )}
+                          />
+                        )}
+                        <div
+                          className={cn(
+                            'absolute -right-[3px] top-0 z-10 h-full w-[6px] cursor-col-resize hover:bg-tint/50',
+                            header.column.getIsResizing() && 'bg-tint',
+                          )}
+                          onMouseDown={(event) => {
+                            event.stopPropagation()
+                            draggedEdge.current = true
+                            header.getResizeHandler()(event)
+                          }}
+                          onTouchStart={header.getResizeHandler()}
+                          // Letting go of the handle is not a click on the header.
+                          onClick={(event) => event.stopPropagation()}
+                          onDoubleClick={(event) => {
+                            event.stopPropagation()
+                            header.column.resetSize()
+                          }}
                         />
-                      )}
-                    </div>
-                    <div className="truncate font-mono text-[10px] leading-tight tracking-wide text-faint">
-                      {column.dbType}
-                    </div>
-                    <div
-                      className={cn(
-                        'absolute -right-[3px] top-0 z-10 h-full w-[6px] cursor-col-resize hover:bg-tint/50',
-                        header.column.getIsResizing() && 'bg-tint',
-                      )}
-                      onMouseDown={(event) => {
-                        event.stopPropagation()
-                        draggedEdge.current = true
-                        header.getResizeHandler()(event)
-                      }}
-                      onTouchStart={header.getResizeHandler()}
-                      // Letting go of the handle is not a click on the header.
-                      onClick={(event) => event.stopPropagation()}
-                      onDoubleClick={(event) => {
-                        event.stopPropagation()
-                        header.column.resetSize()
-                      }}
-                    />
-                  </div>
-                )
-              })}
-            </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </ContextMenuTrigger>
+              {headerMenu !== null && result.columns[headerMenu] && onArrange && (
+                <HeaderMenu
+                  columns={headerColumns(headerMenu)}
+                  everyColumn={result.columns.length}
+                  drawn={drawn}
+                  onArrange={onArrange}
+                  onManageColumns={
+                    onManageColumns &&
+                    (() => {
+                      managingColumns.current = true
+                      onManageColumns()
+                    })
+                  }
+                  onCloseAutoFocus={(event) => {
+                    event.preventDefault()
+                    // The list of columns takes the keyboard when it opens. Otherwise it goes back to the grid.
+                    if (managingColumns.current) managingColumns.current = false
+                    else scroller.current?.focus({ preventScroll: true })
+                  }}
+                />
+              )}
+            </ContextMenu>
 
             {virtualizer.getVirtualItems().map((item) => {
               const index = rowAt(item.index)
@@ -1065,6 +1357,8 @@ export function ResultsGrid({
                     top={item.start}
                     row={undefined}
                     columns={result.columns}
+                    shown={drawn.shown}
+                    pinned={drawn.pinned}
                     cellStyles={cellStyles}
                     selectedCol={selected?.row === index ? selected.col : -1}
                     from={from}
@@ -1087,6 +1381,8 @@ export function ResultsGrid({
                   top={item.start}
                   row={rows[index]}
                   columns={result.columns}
+                  shown={drawn.shown}
+                  pinned={drawn.pinned}
                   cellStyles={cellStyles}
                   selectedCol={selected?.row === index ? selected.col : -1}
                   from={from}
@@ -1101,20 +1397,26 @@ export function ResultsGrid({
               )
             })}
 
-            {editor && (
-              <CellEditor
-                key={`${editor.row}:${editor.col}`}
-                style={editorStyle(editor)}
-                initial={editor.initial}
-                typed={editor.typed}
-                holds={
-                  shown(editor) === null ? 'NULL' : shown(editor) === undefined ? (unset[editor.col] ?? '') : undefined
-                }
-                nullable={acceptsNull(editor.col)}
-                alignRight={result.columns[editor.col].kind === 'number'}
-                onDone={finishEdit}
-              />
-            )}
+            {editor &&
+              (() => {
+                const pinned = drawn.positionOf(editor.col) < drawn.pinned
+                const box = (
+                  <CellEditor
+                    key={`${editor.row}:${editor.col}`}
+                    style={editorStyle(editor, pinned)}
+                    initial={editor.initial}
+                    typed={editor.typed}
+                    holds={
+                      shown(editor) === null ? 'NULL' : shown(editor) === undefined ? (unset[editor.col] ?? '') : undefined
+                    }
+                    nullable={acceptsNull(editor.col)}
+                    alignRight={result.columns[editor.col].kind === 'number'}
+                    onDone={finishEdit}
+                  />
+                )
+                // Below the header, and at the left edge of the grid however far the rest are scrolled.
+                return pinned ? <div className="sticky left-0 z-[6] h-0 w-0">{box}</div> : box
+              })()}
           </div>
         </ContextMenuTrigger>
 

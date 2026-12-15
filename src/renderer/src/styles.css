@@ -397,4 +397,46 @@
     color: var(--foreground);
     background: color-mix(in oklab, var(--tint-soft), var(--card));
   }
+
+  /*
+   * Pinned columns stay at the left while the rest scroll under them, so they
+   * are opaque: each mark above is mixed into the background instead of laid
+   * over it, in the same order. A line sets them apart from the rest.
+   */
+  .grid-row .grid-cell[data-pinned] {
+    position: sticky;
+    z-index: 1;
+    background: var(--background);
+  }
+  .grid-row .grid-cell[data-pinned][data-changed] {
+    background: color-mix(in srgb, var(--foreground) 9%, var(--background));
+  }
+  .grid-row[data-new] > .grid-cell[data-pinned] {
+    background: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  }
+  .grid-row[data-selected='true'] .grid-cell[data-pinned] {
+    background: color-mix(in srgb, var(--tint) 6.3%, var(--background));
+  }
+  .grid-row .grid-cell[data-pinned][data-selected='true'] {
+    background: color-mix(in srgb, var(--tint) 14%, var(--background));
+  }
+  .grid-row[data-deleted] .grid-cell[data-pinned] {
+    background: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  }
+  .grid-row .grid-cell[data-pinned][data-in-range] {
+    background: color-mix(in srgb, var(--tint) 14%, var(--background));
+  }
+  [role='columnheader'][data-pinned][data-in-range] {
+    background: color-mix(in srgb, var(--tint) 7%, var(--card));
+  }
+  .grid-cell[data-pin-edge],
+  [role='columnheader'][data-pin-edge] {
+    border-right-color: var(--border-strong);
+    box-shadow: 1px 0 0 var(--border-strong);
+  }
+  .grid-row .grid-cell[data-pin-edge][data-selected='true'] {
+    box-shadow:
+      inset 0 0 0 1.5px var(--tint),
+      1px 0 0 var(--border-strong);
+  }
 }
