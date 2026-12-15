@@ -42,6 +42,7 @@ import { analyzeAsText, explainable, jsonHasNoTree, planFromJson, planFromTree, 
 import { parseCreateTable, renamesColumns, schemaPlan } from './ddl'
 import { PROGRAM_WORD, callScript, definerOf, eventSchedule, quoteProgram, sourceScript, type SourceContext } from './programs'
 import {
+  carriesPassword,
   changedView,
   changesEveryRow,
   editStatements,
@@ -1606,7 +1607,7 @@ export const mysqlDriver: Driver = {
   async checkStatements(statements: string[]): Promise<StatementCheck[]> {
     return statements.map((sql) => {
       const everyRow = changesEveryRow(sql)
-      return everyRow ? { everyRow } : {}
+      return { ...(everyRow ? { everyRow } : {}), ...(carriesPassword(sql) ? { password: true as const } : {}) }
     })
   },
 
