@@ -79,14 +79,18 @@ function lineBreaks(text: string): number {
 /**
  * Takes text apart as RFC 4180 describes it, with any delimiter and quote: a
  * line break ends a row, except inside a quoted value, and a quote inside one
- * is written twice. A line with nothing on it is passed over, as a line break
- * at the end of the file is. Characters after a value's closing quote are kept
- * as part of it, as most programs that read such files do.
+ * is written twice. A line with nothing on it is passed over, except in a
+ * file of one column, where it is a row whose value is empty: that is how a
+ * NULL is written there. What follows the last line break is never a row.
+ * Characters after a value's closing quote are kept as part of it, as most
+ * programs that read such files do.
  */
 export function parseCsv(text: string, { delimiter, quote, nullText }: CsvSettings): CsvRows {
   const rows: (string | null)[][] = []
   const lines: number[] = []
   let unclosed: number | undefined
+  /** Lines with nothing on them, by the place among the rows they would take. */
+  const blanks: { at: number; line: number }[] = []
   let line = 1
   let at = 0
   let fields: (string | null)[] = []
@@ -148,6 +152,8 @@ export function parseCsv(text: string, { delimiter, quote, nullText }: CsvSettin
     if (!blank) {
       rows.push(fields)
       lines.push(rowLine)
+    } else if (at < end) {
+      blanks.push({ at: rows.length, line: rowLine })
     }
     if (at >= end) break
     at += text[at] === '\r' && text[at + 1] === '\n' ? 2 : 1
@@ -155,6 +161,24 @@ export function parseCsv(text: string, { delimiter, quote, nullText }: CsvSettin
     fields = []
     blank = true
     rowLine = line
+  }
+  if (blanks.length > 0 && rows[0]?.length === 1) {
+    // One column: each line is a row, and an empty one holds an empty value, NULL unless told otherwise.
+    const empty = nullText === '' ? null : ''
+    const all: (string | null)[][] = []
+    const allLines: number[] = []
+    let next = 0
+    for (let row = 0; row <= rows.length; row++) {
+      for (; next < blanks.length && blanks[next].at === row; next++) {
+        all.push([empty])
+        allLines.push(blanks[next].line)
+      }
+      if (row < rows.length) {
+        all.push(rows[row])
+        allLines.push(lines[row])
+      }
+    }
+    return unclosed === undefined ? { rows: all, lines: allLines } : { rows: all, lines: allLines, unclosed }
   }
   return unclosed === undefined ? { rows, lines } : { rows, lines, unclosed }
 }
