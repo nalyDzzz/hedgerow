@@ -115,6 +115,10 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
       programCall: (sessionId, program) => host.call('programCall', sessionId, program),
     },
 
+    drivers: {
+      checkStatements: (driver, statements) => host.call('checkStatements', driver, statements),
+    },
+
     updates: {
       current: async () => app.getVersion(),
       check: () => updater.check(),

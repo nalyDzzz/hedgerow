@@ -16,6 +16,7 @@ import type {
   SaveResult,
   SchemaChange,
   SchemaPlan,
+  StatementCheck,
   StatementResult,
   TableDesign,
   TableRef,
@@ -51,6 +52,8 @@ export interface HostMethods {
   planSchemaChange(sessionId: string, change: SchemaChange): SchemaPlan
   programSource(sessionId: string, program: ProgramRef): ProgramScript
   programCall(sessionId: string, program: ProgramRef): ProgramScript
+  /** Needs no session: a driver reads statements without connecting. */
+  checkStatements(driver: DriverId, statements: string[]): StatementCheck[]
 }
 
 export type HostMethod = keyof HostMethods
