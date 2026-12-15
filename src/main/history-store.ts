@@ -6,6 +6,8 @@ import type { DriverId, StatementCheck } from '@shared/driver'
 export const HISTORY_SIZE = 5_000
 /** The most a statement can hold, in characters, and still be kept. A pasted dump is not something to look for again. */
 export const LONGEST_STATEMENT = 100_000
+/** How many characters at the start of a statement the index that finds it again holds. */
+const INDEXED = 200
 
 interface Row {
   id: number
@@ -132,6 +134,10 @@ export class HistoryStore {
     if (!columns.some((column) => column.name === 'explain_analyze')) {
       db.exec('ALTER TABLE history ADD COLUMN explain_analyze INTEGER NOT NULL DEFAULT 0')
     }
+    // Finds a statement that ran before without reading the whole history of its connection, which
+    // made each save slower the fuller the history was. Only the start of the statement is in it, so
+    // that a long one is not stored twice.
+    db.exec(`CREATE INDEX IF NOT EXISTS history_by_statement ON history (connection_id, substr(sql, 1, ${INDEXED}))`)
   }
 
   /** Keeps statements that ran just now, in the order they ran. */
@@ -144,7 +150,8 @@ export class HistoryStore {
 
     // Explain Analyze of a statement and running it are listed apart.
     const forget = this.db.prepare(
-      'DELETE FROM history WHERE connection_id = ? AND database IS ? AND sql = ? AND explain_analyze = ?',
+      `DELETE FROM history WHERE connection_id = ? AND substr(sql, 1, ${INDEXED}) = substr(?, 1, ${INDEXED})
+         AND database IS ? AND sql = ? AND explain_analyze = ?`,
     )
     const insert = this.db.prepare(
       `INSERT INTO history (connection_id, database, sql, ran_at, duration_ms, failed, explain_analyze)
@@ -160,7 +167,7 @@ export class HistoryStore {
     try {
       for (const ran of kept) {
         const analyze = ran.explainAnalyze ? 1 : 0
-        forget.run(ran.connectionId, ran.database, ran.sql, analyze)
+        forget.run(ran.connectionId, ran.sql, ran.database, ran.sql, analyze)
         insert.run(ran.connectionId, ran.database, ran.sql, now, ran.durationMs, ran.failed ? 1 : 0, analyze)
       }
       for (const connectionId of new Set(kept.map((ran) => ran.connectionId))) {
