@@ -11,10 +11,17 @@
  * tested with stand-ins for them.
  */
 import { randomUUID } from 'node:crypto'
-import { rename, rm, stat, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { BrowserWindow, Dialog, Shell } from 'electron'
-import type { FileKind, SavedFile, SaveFileRequest } from '@shared/api'
+import type { FileKind, OpenedFile, OpenFileRequest, SavedFile, SaveFileRequest } from '@shared/api'
+
+/**
+ * The largest file that is read whole. What is read goes to the window, which
+ * takes it apart and holds every row of it, so a file much larger than this
+ * would take a great deal of memory there.
+ */
+export const LARGEST_OPENED = 100 * 1024 * 1024
 
 /** Characters that no system takes in a file name, and control characters. */
 const NOT_IN_NAMES = /[<>:"/\\|?*\u0000-\u001f]/g
@@ -32,14 +39,14 @@ function filters(kinds: FileKind[]): Electron.FileFilter[] {
 }
 
 interface FilesContext {
-  dialog: Pick<Dialog, 'showSaveDialog'>
+  dialog: Pick<Dialog, 'showSaveDialog' | 'showOpenDialog'>
   shell: Pick<Shell, 'showItemInFolder'>
   /** The window the system's windows belong to, when there is one. */
   window(): BrowserWindow | null
 }
 
 export class Files {
-  /** The folder a file was last saved to, where the next window starts. */
+  /** The folder a file was last saved to or opened from, where the next window starts. */
   private folder: string | null = null
   /** Files saved here, which the file manager may be asked to show. Nothing else can be. */
   private readonly saved = new Set<string>()
@@ -76,6 +83,34 @@ export class Files {
     return { path, name: basename(path), bytes: (await stat(path)).size }
   }
 
+  /** Asks for a file to open, starting in the folder used last. Null when none was chosen. */
+  async chooseFile(request: OpenFileRequest): Promise<string | null> {
+    const options: Electron.OpenDialogOptions = {
+      title: request.title,
+      ...(this.folder ? { defaultPath: this.folder } : {}),
+      filters: filters(request.kinds),
+      properties: ['openFile'],
+    }
+    const { dialog } = this.context
+    const window = this.context.window()
+    const chosen = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+    const path = chosen.filePaths[0]
+    if (chosen.canceled || !path) return null
+    this.folder = dirname(path)
+    return path
+  }
+
+  /**
+   * Asks for a file and reads it whole, as bytes: what they mean is for whoever
+   * asked to work out. Null when no file was chosen. Rejects, saying why, for a
+   * file that cannot be read or is larger than `LARGEST_OPENED`.
+   */
+  async open(request: OpenFileRequest): Promise<OpenedFile | null> {
+    const path = await this.chooseFile(request)
+    if (!path) return null
+    return readWhole(path)
+  }
+
   /** Shows a file saved here in the system's file manager, selected. */
   show(path: string): void {
     if (!this.saved.has(path)) throw new Error('Only a file Hedgerow saved can be shown.')
@@ -97,6 +132,28 @@ export async function writeWhole(path: string, data: string | Uint8Array): Promi
     await rm(part, { force: true }).catch(() => {})
     throw new Error(writeProblem(basename(path), error))
   }
+}
+
+/** A file's bytes, unless it is too large to be read whole. */
+export async function readWhole(path: string, largest = LARGEST_OPENED): Promise<OpenedFile> {
+  const name = basename(path)
+  try {
+    const { size } = await stat(path)
+    if (size > largest) {
+      throw new Error(
+        `${name} is ${megabytes(size)}. Hedgerow reads a file whole, and takes files of up to ${megabytes(largest)}.`,
+      )
+    }
+    const data = await readFile(path)
+    return { path, name, bytes: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === undefined) throw error
+    throw new Error(`${name} could not be read. ${(error as Error).message}`)
+  }
+}
+
+function megabytes(bytes: number): string {
+  return `${Math.round(bytes / 1024 / 1024)} MB`
 }
 
 /** Why a file could not be written, in a sentence fit to show a person as-is. */

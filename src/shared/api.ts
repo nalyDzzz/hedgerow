@@ -11,6 +11,8 @@ import type {
   ProgramScript,
   ExplainOptions,
   ExplainResult,
+  ImportOutcome,
+  ImportRows,
   ParameterValue,
   RowCount,
   RowsAsSql,
@@ -176,6 +178,23 @@ export interface SaveFileRequest {
   kinds: FileKind[]
 }
 
+/** What the window that asks for a file to open shows. */
+export interface OpenFileRequest {
+  /** The window's title, such as `Import a CSV file`. */
+  title: string
+  /** The kinds of file it offers, the one meant first. Every file is offered after them. */
+  kinds: FileKind[]
+}
+
+/** A file the person chose, read whole. */
+export interface OpenedFile {
+  path: string
+  /** Without its folder. */
+  name: string
+  /** Everything it holds. What the bytes mean, such as the encoding of its text, is for the reader to work out. */
+  bytes: Uint8Array
+}
+
 /** A file that was written where the person chose. */
 export interface SavedFile {
   /** In full, to ask for it to be shown later. */
@@ -244,6 +263,10 @@ export interface AppApi {
     programSource(sessionId: string, program: ProgramRef): Promise<ProgramScript>
     /** The statements that run a procedure or a function, with a placeholder for each value. Nothing is run. */
     programCall(sessionId: string, program: ProgramRef): Promise<ProgramScript>
+    /** Adds rows read from a file to a table, in the transaction the session has open. `cancel` stops it. */
+    importRows(sessionId: string, request: ImportRows): Promise<ImportOutcome>
+    /** What importing into a table cannot promise, such as taking rows back. Changes nothing. */
+    importWarnings(sessionId: string, table: TableRef): Promise<string[]>
   }
   /** What a driver can say without a connection. */
   drivers: {
@@ -312,6 +335,11 @@ export interface AppApi {
     saveText(request: SaveFileRequest, text: string): Promise<SavedFile | null>
     /** Shows a file saved with `saveText` in the system's file manager. */
     show(path: string): Promise<void>
+    /**
+     * Asks for a file to open, and reads it whole. Null when none was chosen.
+     * Rejects, saying why, for a file that cannot be read or is too large to read whole.
+     */
+    open(request: OpenFileRequest): Promise<OpenedFile | null>
   }
 }
 
@@ -353,6 +381,8 @@ export const API_CHANNELS = [
   'sessions:planSchemaChange',
   'sessions:programSource',
   'sessions:programCall',
+  'sessions:importRows',
+  'sessions:importWarnings',
   'drivers:checkStatements',
   'drivers:findParameters',
   'drivers:fillParameters',
@@ -371,4 +401,5 @@ export const API_CHANNELS = [
   'history:clear',
   'files:saveText',
   'files:show',
+  'files:open',
 ] as const satisfies readonly ApiChannel[]
