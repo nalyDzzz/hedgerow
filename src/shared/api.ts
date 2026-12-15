@@ -70,6 +70,21 @@ export interface SessionInfo {
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
+/** A query tab as it is kept while the app is closed: what it was set to run, without its results. */
+export interface KeptTab {
+  id: string
+  connectionId: string
+  title: string
+  database: string | null
+  sql: string
+}
+
+/** The query tabs that were open, in order, and the one that was showing. */
+export interface KeptTabs {
+  tabs: KeptTab[]
+  activeTabId: string | null
+}
+
 /** A release that is newer than the app that is running. */
 export interface AvailableUpdate {
   /** Its version, such as `0.3.0`. */
@@ -164,6 +179,12 @@ export interface AppApi {
     /** Keeps native window chrome in step with the app theme. */
     setTheme(mode: ThemeMode, titleBar: { background: string; symbols: string }): Promise<void>
   }
+  tabs: {
+    /** The query tabs that were open when the app last closed. */
+    load(): Promise<KeptTabs>
+    /** Keeps these tabs for the next time the app starts, in place of those kept before. */
+    keep(tabs: KeptTabs): Promise<void>
+  }
 }
 
 /** Every call crosses IPC wrapped in this envelope so errors arrive intact. */
@@ -206,4 +227,6 @@ export const API_CHANNELS = [
   'updates:downloadState',
   'updates:restart',
   'window:setTheme',
+  'tabs:load',
+  'tabs:keep',
 ] as const satisfies readonly ApiChannel[]

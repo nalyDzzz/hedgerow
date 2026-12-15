@@ -8,6 +8,7 @@ import { StatusBar } from '@/components/StatusBar'
 import { TitleBar } from '@/components/TitleBar'
 import { UpdateDialog } from '@/components/UpdateDialog'
 import { Workspace } from '@/components/Workspace'
+import { keepTabs } from '@/kept-tabs'
 import { modalOpen } from '@/lib/utils'
 import { SchemaDialogs } from '@/schema/SchemaDialogs'
 import { useActiveConnection, useActiveTab, useStore } from '@/store'
@@ -21,7 +22,7 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem(SIDEBAR_WIDTH_KEY)) || 260)
 
   useEffect(() => {
-    void useStore.getState().loadConnections()
+    void useStore.getState().loadConnections().then(keepTabs)
     useUpdates.getState().start()
   }, [])
 
