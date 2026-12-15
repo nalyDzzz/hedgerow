@@ -8,6 +8,7 @@ import { rowsAsText } from '@/lib/extract'
 import { cellText, formatCount, formatDuration, plural } from '@/lib/format'
 import { orderIsExact, orderRows } from '@/lib/order'
 import { isPaged, lastPage } from '@/lib/pages'
+import { relatedLabels, relatedRows, sourceDatabases, targetColumn, type RelatedRows } from '@/lib/related'
 import { blockSize, rowLayout, selectedBlock } from '@/lib/selection'
 import { MOD, cn, modalOpen, shortcut } from '@/lib/utils'
 import {
@@ -212,6 +213,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     turnPage,
     countRows,
     rowsAsSql,
+    loadSchema,
+    openRelated,
   } = useStore.getState()
   const [inspectorWidth, setInspectorWidth] = useState(380)
   /** The cell the grid asked the value panel to edit, as "row:column", and which request that was. */
@@ -349,6 +352,39 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     return () => clearTimeout(timer)
   }, [copied])
   const copyNote = copied && copied.tabId === tab.id && copied.entryId === entry?.id ? copied : null
+
+  // The rows of a result lead to other rows along the foreign keys of the databases that have been read.
+  const schemas = useStore((state) => state.live[tab.connectionId]?.schemas)
+  const related = useMemo(() => {
+    if (!rowsResult) return undefined
+    const keys = Object.values(schemas ?? {}).flatMap((schema) => schema.foreignKeys)
+    const ways = relatedRows(rowsResult.columns, keys)
+    const labels = relatedLabels(ways)
+    return ways.map((way, index) => ({ way, label: labels[index] }))
+  }, [rowsResult, schemas])
+  // A database whose columns a result shows is read for its keys, if the tree has not read it yet.
+  useEffect(() => {
+    if (!rowsResult) return
+    for (const database of sourceDatabases(rowsResult.columns)) {
+      if (!useStore.getState().live[tab.connectionId]?.schemas[database]) void loadSchema(tab.connectionId, database)
+    }
+  }, [rowsResult, tab.connectionId, loadSchema])
+
+  /** Opens a tab on the rows a row leads to along a foreign key. */
+  const openRelatedRows = async (way: RelatedRows, values: CellValue[]) => {
+    if (!entry || !rowsResult) return
+    const made = { tabId: tab.id, entryId: entry.id }
+    try {
+      const match = values.map((value, index) => ({ column: targetColumn(way, rowsResult.columns, index), value }))
+      await openRelated(tab.connectionId, way.target, match)
+    } catch (error) {
+      setCopied({
+        ...made,
+        text: `Could not open the rows of ${way.target.table}. ${error instanceof Error ? error.message : String(error)}`,
+        failed: true,
+      })
+    }
+  }
 
   const copyAs = async (format: CopyFormat, cells: CopiedCells) => {
     if (!entry) return
@@ -775,6 +811,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                   : undefined
               }
               onCopyAs={(format, cells) => void copyAs(format, cells)}
+              related={related}
+              onRelated={(way, values) => void openRelatedRows(way, values)}
             />
           )}
         </div>

@@ -21,7 +21,9 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   ArrowDown,
+  ArrowDownLeft,
   ArrowUp,
+  ArrowUpRight,
   Ban,
   CircleDashed,
   ClipboardList,
@@ -31,6 +33,7 @@ import {
   Funnel,
   FunnelX,
   KeyRound,
+  Link2,
   Lock,
   PanelRight,
   Pencil,
@@ -52,6 +55,7 @@ import {
 import { toTsv, type TextFormat } from '@/lib/extract'
 import { copyText, formatBytes, formatCount, isBinary } from '@/lib/format'
 import { canOrder } from '@/lib/order'
+import { relatedValues, type RelatedRows } from '@/lib/related'
 import {
   blockColumns,
   blockSize,
@@ -401,6 +405,10 @@ interface ResultsGridProps {
   onFilter?(column: number, value: CellValue, exclude: boolean): void
   /** Asks to copy the selected cells in another format than the plain text Ctrl+C gives. */
   onCopyAs(format: CopyFormat, cells: CopiedCells): void
+  /** The ways from the result's rows to rows of other tables along the foreign keys, with what the menu calls each. */
+  related?: { way: RelatedRows; label: string }[]
+  /** Asks to open the rows one way leads to from a row, which hold these values in the way's target columns. */
+  onRelated?(way: RelatedRows, values: CellValue[]): void
 }
 
 export function ResultsGrid({
@@ -425,6 +433,8 @@ export function ResultsGrid({
   sortsLoaded = false,
   onFilter,
   onCopyAs,
+  related = [],
+  onRelated,
 }: ResultsGridProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const [editor, setEditor] = useState<(CellRef & { initial: string; typed: boolean }) | null>(null)
@@ -724,6 +734,13 @@ export function ResultsGrid({
     return cell && row ? { row: Number(row.dataset.row), col: Number(cell.dataset.col) } : null
   }
 
+  /** The ways out of the rows along a key that a column is part of. */
+  const keysOf = (col: number) => (onRelated ? related.filter((each) => each.way.direction === 'out' && each.way.columns.includes(col)) : [])
+  /** The way a Ctrl+click on a value of the column follows: the first key it is part of. */
+  const keyAt = (col: number) => keysOf(col)[0]
+  /** The values a row shows for a way, or null when it leads nowhere from that row. */
+  const relatedValuesAt = (way: RelatedRows, row: number) => relatedValues(way, (col) => shown({ row, col }))
+
   /**
    * A press on a cell selects it, and dragging from there selects the block up
    * to where the button is let go. A press on a row number does the same for
@@ -739,6 +756,18 @@ export function ResultsGrid({
     // A row number keeps the keyboard in the column it was in.
     const cell = { row: Number(line.dataset.row), col: cellElement ? Number(cellElement.dataset.col) : (selected?.col ?? 0) }
     const whole = onNumber ? ('rows' as const) : undefined
+
+    // With Ctrl (Cmd on a Mac), a value of a foreign key opens the row it points at.
+    if (event.button === 0 && (event.ctrlKey || event.metaKey) && !event.shiftKey && !onNumber) {
+      const way = keyAt(cell.col)?.way
+      const values = way && relatedValuesAt(way, cell.row)
+      if (way && values) {
+        event.preventDefault()
+        onSelect(cell)
+        onRelated?.(way, values)
+        return
+      }
+    }
 
     if (event.button === 2) {
       // A right-click inside the selection keeps it, for the menu to act on.
@@ -877,6 +906,10 @@ export function ResultsGrid({
     if (scroller.current) scroller.current.scrollTop = 0
   }, [startOver])
   const menuColumn = menuCell ? result.columns[menuCell.col] : undefined
+  /** The keys the cell the menu is for is part of, and the keys that point at its row. */
+  const menuWays = menuCell ? keysOf(menuCell.col) : []
+  // A new row is not in the table yet, so nothing points at it.
+  const menuBack = onRelated && !menuNew ? related.filter((each) => each.way.direction === 'in') : []
 
   return (
     <div
@@ -973,6 +1006,14 @@ export function ResultsGrid({
                     <div className="flex items-center gap-1 text-[12px] font-medium leading-tight">
                       {column.primaryKey && <KeyRound className="size-3 shrink-0 text-tint" aria-label="Primary key" />}
                       <span className="truncate">{column.name}</span>
+                      {keyAt(index) && (
+                        <span
+                          className="shrink-0 text-faint"
+                          title={`Points at ${keysOf(index).map(({ way }) => way.target.table).join(' and ')}. ${MOD_CLICK} a value to open its row.`}
+                        >
+                          <Link2 className="size-3" aria-label="Foreign key" />
+                        </span>
+                      )}
                       {fixed && <Lock className="size-2.5 shrink-0 text-faint" aria-label="Cannot be edited" />}
                       {sorted && (
                         <Arrow
@@ -1158,6 +1199,47 @@ export function ResultsGrid({
                     {menuNew ? 'Remove new row' : 'Delete row'}
                     <Shortcut>{shortcut(MOD, 'Del')}</Shortcut>
                   </ContextMenuItem>
+                )}
+                <ContextMenuSeparator />
+              </>
+            )}
+            {onRelated && !multiple && menuWays.length + menuBack.length > 0 && (
+              <>
+                {menuWays.map(({ way, label }) => (
+                  <ContextMenuItem
+                    key={`${way.key.table.database}.${way.key.table.table}.${way.key.name}`}
+                    disabled={!relatedValuesAt(way, menuCell.row)}
+                    onSelect={() => {
+                      const values = relatedValuesAt(way, menuCell.row)
+                      if (values) onRelated(way, values)
+                    }}
+                  >
+                    <ArrowUpRight />
+                    {label}
+                    {way === keyAt(menuCell.col)?.way && <Shortcut>{MOD_CLICK}</Shortcut>}
+                  </ContextMenuItem>
+                ))}
+                {menuBack.length > 0 && (
+                  <ContextMenuSub>
+                    <ContextMenuSubTrigger>
+                      <ArrowDownLeft />
+                      Rows that point here
+                    </ContextMenuSubTrigger>
+                    <ContextMenuSubContent>
+                      {menuBack.map(({ way, label }) => (
+                        <ContextMenuItem
+                          key={`${way.key.table.database}.${way.key.table.table}.${way.key.name}`}
+                          disabled={!relatedValuesAt(way, menuCell.row)}
+                          onSelect={() => {
+                            const values = relatedValuesAt(way, menuCell.row)
+                            if (values) onRelated(way, values)
+                          }}
+                        >
+                          {label}
+                        </ContextMenuItem>
+                      ))}
+                    </ContextMenuSubContent>
+                  </ContextMenuSub>
                 )}
                 <ContextMenuSeparator />
               </>
