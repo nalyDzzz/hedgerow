@@ -58,8 +58,8 @@ be added without touching the UI.
 - Parameters in a query, written `${name}`. Before it runs, a window asks for a value for each and shows the
   statement that will run. A value goes in as text, quoted for you, as a number, or as SQL, such as `NOW()`.
   What you type is taken for a number when it reads as one, except with a leading zero: `007` stays text
-  unless Number is picked. Text is written the way the tab's session reads a backslash: when no session on the
-  connection has said yet, the tab's is opened first to find out.
+  unless Number is picked. Text is written the way the tab's own session reads a backslash. If the tab needs
+  a new session, it opens one before asking for values.
   The values a tab last ran with are offered again, so another id is one value and Enter, and the editor keeps
   the parameters. Run all asks once for the batch, and Explain and Explain Analyze ask as Run does. A `${...}` in
   a string, a quoted name or a comment is left as it is

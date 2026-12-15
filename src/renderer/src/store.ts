@@ -710,7 +710,8 @@ export const useStore = create<State>()((set, get) => {
         connection: connection.name,
         database: tab.database,
         statements,
-        backslashEscapes: knownBackslashReading(tab.id),
+        // Only the session that will run the statement can say how to quote its values.
+        backslashEscapes: tab.sessionId ? tab.backslashEscapes : null,
         openSession: async () => {
           let session: string | null
           try {
@@ -1742,7 +1743,7 @@ export function knownBackslashReading(tabId: string): boolean | null {
   const state = useStore.getState()
   const tab = state.tabs.find((each) => each.id === tabId)
   if (!tab) return null
-  return tab.backslashEscapes ?? state.live[tab.connectionId]?.backslashEscapes ?? null
+  return (tab.sessionId ? tab.backslashEscapes : null) ?? state.live[tab.connectionId]?.backslashEscapes ?? null
 }
 
 export function useActiveTab(): Tab | undefined {

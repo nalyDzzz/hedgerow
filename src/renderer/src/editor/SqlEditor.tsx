@@ -222,7 +222,7 @@ export function SqlEditor({ tab }: { tab: Tab }) {
   const schema = useMemo(() => completionSchema(schemas), [schemas])
   // The editor reads strings the way the tab's session does, so that it ends each statement where the server will.
   const backslashEscapes = useStore(
-    (state) => tab.backslashEscapes ?? state.live[tab.connectionId]?.backslashEscapes ?? true,
+    (state) => (tab.sessionId ? tab.backslashEscapes : null) ?? state.live[tab.connectionId]?.backslashEscapes ?? true,
   )
 
   // Create the view once.
