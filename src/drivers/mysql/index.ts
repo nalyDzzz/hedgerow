@@ -19,6 +19,7 @@ import type {
   ExplainOptions,
   ExplainResult,
   QueryPlan,
+  ParameterValue,
   ResultColumn,
   RoutineInfo,
   ResultEditing,
@@ -43,12 +44,14 @@ import {
   changedView,
   changesEveryRow,
   editStatements,
+  fillParameters,
   givesNameAway,
   isEditStatement,
   isInsert,
   isQuery,
   locksRows,
   pagedQuery,
+  parameterNames,
   quoteIdentifier,
   quoteTable,
   statementBody,
@@ -1598,5 +1601,17 @@ export const mysqlDriver: Driver = {
       const everyRow = changesEveryRow(sql)
       return everyRow ? { everyRow } : {}
     })
+  },
+
+  async findParameters(statements: string[], backslashEscapes: boolean): Promise<string[]> {
+    return parameterNames(statements, { backslashEscapes })
+  },
+
+  async fillParameters(
+    statements: string[],
+    values: Record<string, ParameterValue>,
+    backslashEscapes: boolean,
+  ): Promise<string[]> {
+    return statements.map((sql) => fillParameters(sql, values, { backslashEscapes }))
   },
 }

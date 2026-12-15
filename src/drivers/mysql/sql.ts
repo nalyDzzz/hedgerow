@@ -7,6 +7,7 @@ import type {
   CellValue,
   EditRequest,
   EveryRowChange,
+  ParameterValue,
   ResultColumn,
   TableRef,
   TableView,
@@ -1103,4 +1104,109 @@ export function changesEveryRow(sql: string): EveryRowChange | null {
     if (found) return found
   }
   return null
+}
+
+/**
+ * The stretches of a statement that are code, as [from, to) pairs: everything
+ * but strings, quoted names and comments, as a session reads them under
+ * `mode`. What a `/*!` comment holds is code too, since the server runs it.
+ */
+function codeStretches(sql: string, mode: SqlMode): [number, number][] {
+  const stretches: [number, number][] = []
+  let start = 0
+  let at = 0
+  /** True inside a `/*!` comment, which a `*\/` ends. */
+  let executable = false
+  const close = (end: number, next: number) => {
+    if (end > start) stretches.push([start, end])
+    start = next
+    at = next
+  }
+  while (at < sql.length) {
+    const char = sql[at]
+    if (char === "'" || char === '"' || char === '`') {
+      let end = at + 1
+      for (; end < sql.length; end++) {
+        // A backslash keeps the next character from ending a string, unless the session takes it literally.
+        if (sql[end] === '\\' && char !== '`' && mode.backslashEscapes) end += 1
+        else if (sql[end] === char) {
+          // Written twice, the quote is part of what it quotes.
+          if (sql[end + 1] !== char) break
+          end += 1
+        }
+      }
+      close(at, Math.min(end + 1, sql.length))
+    } else if (char === '#' || (sql.startsWith('--', at) && (at + 2 === sql.length || /\s/.test(sql[at + 2])))) {
+      const end = sql.indexOf('\n', at)
+      close(at, end < 0 ? sql.length : end)
+    } else if (sql.startsWith('/*!', at)) {
+      let end = at + 3
+      while (/\d/.test(sql[end] ?? '')) end += 1
+      close(at, end)
+      executable = true
+    } else if (sql.startsWith('/*', at)) {
+      const end = sql.indexOf('*/', at + 2)
+      close(at, end < 0 ? sql.length : end + 2)
+    } else if (executable && sql.startsWith('*/', at)) {
+      close(at, at + 2)
+      executable = false
+    } else {
+      at += 1
+    }
+  }
+  close(sql.length, sql.length)
+  return stretches
+}
+
+/** A parameter written into a statement, such as `${customer}`, and where it is. */
+export interface ParameterPlace {
+  name: string
+  from: number
+  to: number
+}
+
+const PARAMETER = /\$\{([\p{L}\p{N}_]+)\}/gu
+
+/**
+ * The parameters in a statement, in order: `${` and a name of letters, digits
+ * and underscores, then `}`. Outside a string, a quoted name or a comment, `${`
+ * starts nothing MySQL reads, so a parameter cannot be mistaken for SQL. Inside
+ * one it is text, and stays as it is.
+ */
+export function parameterPlaces(sql: string, mode: SqlMode): ParameterPlace[] {
+  if (!sql.includes('${')) return []
+  const places: ParameterPlace[] = []
+  for (const [from, to] of codeStretches(sql, mode)) {
+    for (const found of sql.slice(from, to).matchAll(PARAMETER)) {
+      places.push({ name: found[1], from: from + found.index, to: from + found.index + found[0].length })
+    }
+  }
+  return places
+}
+
+/** The names of the parameters in statements, each once, in the order they first appear. */
+export function parameterNames(statements: string[], mode: SqlMode): string[] {
+  return [...new Set(statements.flatMap((sql) => parameterPlaces(sql, mode).map(({ name }) => name)))]
+}
+
+/** A value for a parameter, written the way MySQL reads it. */
+function parameterValue(name: string, value: ParameterValue | undefined, mode: SqlMode): string {
+  if (!value) throw new DriverError(`\`${name}\` has no value.`, 'NO_VALUE')
+  if (value.kind === 'sql') return value.text
+  if (value.kind === 'text') return quoteString(value.text, mode)
+  const text = value.text.trim()
+  // Bare, so that a large integer is compared as one and not turned into a double first.
+  if (NUMBER.test(text)) return text
+  throw new DriverError(`“${value.text}” is not a number, and \`${name}\` is to be one.`, 'NOT_A_NUMBER')
+}
+
+/** A statement with each of its parameters replaced by its value. A value is not read again for parameters. */
+export function fillParameters(sql: string, values: Record<string, ParameterValue>, mode: SqlMode): string {
+  let filled = ''
+  let done = 0
+  for (const { name, from, to } of parameterPlaces(sql, mode)) {
+    filled += sql.slice(done, from) + parameterValue(name, Object.hasOwn(values, name) ? values[name] : undefined, mode)
+    done = to
+  }
+  return filled + sql.slice(done)
 }

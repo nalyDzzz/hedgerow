@@ -7,6 +7,7 @@ import {
   changesEveryRow,
   columnTest,
   editStatements,
+  fillParameters,
   givesNameAway,
   isEditStatement,
   isInsert,
@@ -15,6 +16,8 @@ import {
   lineCommentStart,
   literal,
   pagedQuery,
+  parameterNames,
+  parameterPlaces,
   quoteIdentifier,
   quoteString,
   tableQuery,
@@ -811,5 +814,70 @@ describe('a statement that changes every row of a table', () => {
     ]) {
       expect(changesEveryRow(sql), sql).toBeNull()
     }
+  })
+})
+
+describe('parameters in a statement', () => {
+  const namesIn = (sql: string, mode = usual) => parameterPlaces(sql, mode).map(({ name }) => name)
+  const text = (value: string) => ({ text: value, kind: 'text' as const })
+  const number = (value: string) => ({ text: value, kind: 'number' as const })
+  const sql = (value: string) => ({ text: value, kind: 'sql' as const })
+
+  it('are ${name}, wherever SQL can stand', () => {
+    expect(parameterPlaces('SELECT * FROM t WHERE id = ${id}', usual)).toEqual([{ name: 'id', from: 27, to: 32 }])
+    expect(namesIn('SELECT ${a}, ${b_2}, ${Größe} FROM report_${year}')).toEqual(['a', 'b_2', 'Größe', 'year'])
+    expect(namesIn('SELECT ${} , ${a b}, $x, {y}, ${$z}')).toEqual([])
+  })
+
+  it('are not in a string, a quoted name or a comment', () => {
+    expect(namesIn("SELECT '${a}', \"${b}\", `${c}` FROM t -- ${d}\nWHERE x = ${e} # ${f}")).toEqual(['e'])
+    expect(namesIn('SELECT /* ${a} */ ${b} /* ${c}')).toEqual(['b'])
+    expect(namesIn("SELECT 'it''s ${a}', ${b}")).toEqual(['b'])
+  })
+
+  it('are in a /*! comment, which the server runs', () => {
+    expect(namesIn('SELECT /*!80000 ${a}, */ ${b}')).toEqual(['a', 'b'])
+  })
+
+  it('are found the way the session reads a backslash', () => {
+    // With backslash escapes, the quote after the backslash is part of the string, and so is ${x}.
+    const statement = "SELECT 'a\\', ${x}, 'b'"
+    expect(namesIn(statement, usual)).toEqual([])
+    expect(namesIn(statement, literalBackslash)).toEqual(['x'])
+    expect(namesIn("SELECT 'C:\\\\', ${y}", usual)).toEqual(['y'])
+  })
+
+  it('are named once each, in the order they first appear in a batch', () => {
+    expect(parameterNames(['SELECT ${b}, ${a}', "SELECT ${a}, '${c}', ${c}"], usual)).toEqual(['b', 'a', 'c'])
+  })
+
+  it('are replaced by their values: text quoted, numbers bare, SQL as typed', () => {
+    const filled = fillParameters(
+      'SELECT * FROM orders WHERE customer_id = ${customer} AND status = ${status} AND placed_at > ${since} LIMIT ${n}',
+      { customer: number(' 9007199254740993 '), status: text("it's"), since: sql('NOW() - INTERVAL 1 DAY'), n: number('5') },
+      usual,
+    )
+    expect(filled).toBe(
+      "SELECT * FROM orders WHERE customer_id = 9007199254740993 AND status = 'it''s' AND placed_at > NOW() - INTERVAL 1 DAY LIMIT 5",
+    )
+  })
+
+  it('write text the way the session reads a backslash', () => {
+    expect(fillParameters('SELECT ${p}', { p: text('C:\\temp') }, usual)).toBe("SELECT 'C:\\\\temp'")
+    expect(fillParameters('SELECT ${p}', { p: text('C:\\temp') }, literalBackslash)).toBe("SELECT 'C:\\temp'")
+  })
+
+  it('give the same value to each place a name appears, and leave the rest of the statement as it is', () => {
+    expect(fillParameters("SELECT ${a} -- ${a}\n, '${a}', ${a}", { a: number('1') }, usual)).toBe("SELECT 1 -- ${a}\n, '${a}', 1")
+    // A value is not read again for parameters.
+    expect(fillParameters('SELECT ${a}, ${b}', { a: sql('${b}'), b: text('x') }, usual)).toBe("SELECT ${b}, 'x'")
+    expect(fillParameters('SELECT 1', {}, usual)).toBe('SELECT 1')
+  })
+
+  it('refuse a number that is not one, and a parameter with no value', () => {
+    expect(() => fillParameters('SELECT ${n}', { n: number('5 OR 1') }, usual)).toThrow(/is not a number/)
+    expect(() => fillParameters('SELECT ${n}', {}, usual)).toThrow('`n` has no value.')
+    // A name such as constructor is a parameter like any other, not something every object has.
+    expect(() => fillParameters('SELECT ${constructor}', {}, usual)).toThrow('`constructor` has no value.')
   })
 })

@@ -734,6 +734,18 @@ export interface EveryRowChange {
   reason: string
 }
 
+/** A value given for a parameter of a statement, such as `${customer}`, which the driver writes in its place. */
+export interface ParameterValue {
+  /** As it was typed. */
+  text: string
+  /**
+   * How it is written: `text` as a string, quoted the way the database quotes
+   * one; `number` bare, once it is found to be a number; `sql` exactly as it
+   * was typed, for a value such as NOW() or a list for IN.
+   */
+  kind: 'text' | 'number' | 'sql'
+}
+
 /** What the app asks about before it runs a statement, as the driver reads the statement. */
 export interface StatementCheck {
   /** Present when the statement changes every row of a table. */
@@ -751,4 +763,21 @@ export interface Driver {
    * them closes cannot hide what the statement does.
    */
   checkStatements(statements: string[]): Promise<StatementCheck[]>
+  /**
+   * The parameters statements ask for, such as `customer` for `${customer}`:
+   * each name once, in the order they first appear. One in a string, a quoted
+   * name or a comment is text, not a parameter. `backslashEscapes` says how the
+   * session that will run them reads a backslash, as `DriverSession.backslashEscapes` does.
+   */
+  findParameters(statements: string[], backslashEscapes: boolean): Promise<string[]>
+  /**
+   * The statements with each parameter replaced by its value, written for a
+   * session that reads a backslash that way. Runs nothing. Rejects when a value
+   * cannot be written, such as a number that is not one, or a parameter has no value.
+   */
+  fillParameters(
+    statements: string[],
+    values: Record<string, ParameterValue>,
+    backslashEscapes: boolean,
+  ): Promise<string[]>
 }
