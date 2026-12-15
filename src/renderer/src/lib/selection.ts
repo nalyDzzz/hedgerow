@@ -4,11 +4,13 @@
  * A selection is kept as two cells: the one it was started from, and the one
  * the keyboard is on. Each is known by its row's number in the result and its
  * column's place in it, which stay the same while a search hides rows or an
- * order moves them. What lies between the two is worked out from where the
- * rows are drawn at the moment, so it is always the block the person sees.
+ * order moves them, and while columns are hidden or moved. What lies between
+ * the two is worked out from where the rows and columns are drawn at the
+ * moment, so it is always the block the person sees.
  */
 import type { CellValue } from '@shared/driver'
 import type { CellRef, StagedChanges } from '../store'
+import type { ColumnLayout } from './columns'
 
 export interface CellSelection extends CellRef {
   /** The cell the selection was started from, when it spans more than one cell. */
@@ -65,27 +67,35 @@ export interface Block {
 }
 
 /**
- * The block a selection covers in the rows as they are drawn now. Null when
- * there is nothing selected, or the cell the keyboard is on is hidden. A
- * corner a search has hidden, or a new row that was taken away, leaves the one
- * cell the keyboard is on.
+ * The block a selection covers in the rows and columns as they are drawn now.
+ * Null when there is nothing selected, or the cell the keyboard is on is
+ * hidden. A corner a search or a hidden column has taken out of view, or a new
+ * row that was taken away, leaves the one cell the keyboard is on.
  */
-export function selectedBlock(selection: CellSelection | null, rows: RowLayout, columns: number): Block | null {
-  if (!selection || rows.count === 0 || columns === 0) return null
+export function selectedBlock(
+  selection: CellSelection | null,
+  rows: RowLayout,
+  columns: ColumnLayout,
+): Block | null {
+  if (!selection || rows.count === 0 || columns.count === 0) return null
   const focus = rows.positionOf(selection.row)
-  if (focus < 0 || focus >= rows.count) return null
-  const lastColumn = columns - 1
-  const column = (col: number) => Math.min(Math.max(col, 0), lastColumn)
+  const focusCol = columns.positionOf(selection.col)
+  if (focus < 0 || focus >= rows.count || focusCol < 0) return null
+  const lastColumn = columns.count - 1
 
   const anchor = selection.anchor
   const from = anchor ? rows.positionOf(anchor.row) : -1
-  const start = anchor && from >= 0 && from < rows.count ? { position: from, col: anchor.col } : { position: focus, col: selection.col }
+  const fromCol = anchor ? columns.positionOf(anchor.col) : -1
+  const start =
+    anchor && from >= 0 && from < rows.count && fromCol >= 0
+      ? { position: from, col: fromCol }
+      : { position: focus, col: focusCol }
 
   const block: Block = {
     top: Math.min(start.position, focus),
     bottom: Math.max(start.position, focus),
-    left: column(Math.min(start.col, selection.col)),
-    right: column(Math.max(start.col, selection.col)),
+    left: Math.min(start.col, focusCol),
+    right: Math.max(start.col, focusCol),
   }
   if (selection.whole === 'rows' || selection.whole === 'all') {
     block.left = 0
@@ -110,11 +120,11 @@ export function blockRows(block: Block, rows: RowLayout): number[] {
   return numbers
 }
 
-/** The columns of a block by their place in the result, left to right. */
-export function blockColumns(block: Block): number[] {
-  const columns: number[] = []
-  for (let col = block.left; col <= block.right; col++) columns.push(col)
-  return columns
+/** The columns of a block by their place in the result, left to right as they are drawn. */
+export function blockColumns(block: Block, columns: ColumnLayout): number[] {
+  const places: number[] = []
+  for (let position = block.left; position <= block.right; position++) places.push(columns.colAt(position))
+  return places
 }
 
 /**
@@ -140,9 +150,10 @@ export function shownValue(
 export function blockValues(
   block: Block,
   layout: RowLayout,
+  columnsDrawn: ColumnLayout,
   rows: CellValue[][],
   staged: StagedChanges | undefined,
 ): (CellValue | undefined)[][] {
-  const columns = blockColumns(block)
+  const columns = blockColumns(block, columnsDrawn)
   return blockRows(block, layout).map((row) => columns.map((col) => shownValue(rows, staged, row, col)))
 }
