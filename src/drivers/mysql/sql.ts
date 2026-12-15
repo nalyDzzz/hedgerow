@@ -1220,7 +1220,7 @@ export function changesEveryRow(sql: string): EveryRowChange | null {
  * `CREATE SERVER` and the old `PASSWORD()` function; and a word that ends in _PASSWORD,
  * as in `CHANGE REPLICATION SOURCE TO SOURCE_PASSWORD`.
  */
-const PASSWORD_WORD = /^(?:identified|password|\w*_password)$/i
+const PASSWORD_WORD = /^(?:identified|password)$|_password$/i
 
 /**
  * True for a statement that may carry a password, the way the MySQL client's own
