@@ -137,6 +137,9 @@ function start(): void {
   void app.whenReady().then(() => {
     // One file holds the saved connections, the tabs that were open and what was run.
     const db = new DatabaseSync(join(app.getPath('userData'), 'app.db'))
+    // A write-ahead log: a save then waits for the disk once instead of several times, which a long
+    // Run all, saving its history as it goes, would otherwise feel. Every save still waits for the disk.
+    db.exec('PRAGMA journal_mode = WAL')
     const store = new ConnectionStore(db)
     const tabs = new TabStore(db)
     const history = new HistoryStore(db)

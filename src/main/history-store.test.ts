@@ -88,6 +88,31 @@ describe('query history', () => {
     expect(store.list('staging', '', 10).total).toBe(1)
   })
 
+  it('tells apart long statements that start the same, and still moves one that ran again to the top', () => {
+    const store = new HistoryStore(new DatabaseSync(':memory:'))
+    const start = `SELECT '${'x'.repeat(300)}'`
+    store.record([ran(`${start}, 1`), ran(`${start}, 2`)], 1_000)
+    store.record([ran(`${start}, 1`)], 2_000)
+    expect(store.list('local', '', 100).entries.map((entry) => [entry.sql.slice(-1), entry.ranAt])).toEqual([
+      ['1', 2_000],
+      ['2', 1_000],
+    ])
+  })
+
+  it('finds a statement that ran before by an index on the start of it', () => {
+    const db = new DatabaseSync(':memory:')
+    new HistoryStore(db)
+    const index = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'history_by_statement'").get()
+    expect(index?.sql).toContain('substr(sql, 1, 200)')
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN DELETE FROM history WHERE connection_id = ? AND substr(sql, 1, 200) = substr(?, 1, 200)
+           AND database IS ? AND sql = ? AND explain_analyze = ?`,
+      )
+      .all('local', 'SELECT 1', 'shop', 'SELECT 1', 0)
+    expect(JSON.stringify(plan)).toContain('USING INDEX history_by_statement')
+  })
+
   it('leaves out an empty statement and one too long to look for again', () => {
     const store = new HistoryStore(new DatabaseSync(':memory:'))
     const long = `SELECT '${'x'.repeat(LONGEST_STATEMENT)}'`
