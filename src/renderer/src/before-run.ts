@@ -110,8 +110,13 @@ export interface PendingRun {
   connection: string
   database: string | null
   statements: string[]
-  /** How the session that runs them reads a backslash in a string. */
-  backslashEscapes: boolean
+  /**
+   * How the session that runs them reads a backslash in a string, as a session on the
+   * connection last said. Null when none has said yet.
+   */
+  backslashEscapes: boolean | null
+  /** Opens the session they would run on, if it is not open, and gives how it reads a backslash. */
+  openSession(): Promise<boolean>
   /** The values the tab last ran parameters with, by name. */
   parameters: Record<string, ParameterValue>
   /** Keeps values given for parameters, for the tab's next run. */
@@ -131,7 +136,18 @@ type Check = (run: PendingRun) => Promise<string[] | null>
  * used twice has one value. The statements in the editor keep their parameters.
  */
 const fillInParameters: Check = async (run) => {
-  const names = await window.api.drivers.findParameters(run.driver, run.statements, run.backslashEscapes)
+  const find = (backslashEscapes: boolean) =>
+    window.api.drivers.findParameters(run.driver, run.statements, backslashEscapes)
+  let backslashEscapes = run.backslashEscapes
+  if (backslashEscapes === null) {
+    // How a value is written depends on how the session reads a backslash, and no session has said
+    // yet. Statements without a parameter either way need no session to find that out. Others wait
+    // for the session to open and say, so that the values are written for it and shown as they will be sent.
+    const [escaping, plain] = await Promise.all([find(true), find(false)])
+    if (escaping.length === 0 && plain.length === 0) return run.statements
+    backslashEscapes = await run.openSession()
+  }
+  const names = await find(backslashEscapes)
   if (names.length === 0) return run.statements
   const answer = await ask<FilledParameters>({
     kind: 'parameters',
@@ -139,7 +155,7 @@ const fillInParameters: Check = async (run) => {
     connection: run.connection,
     database: run.database,
     driver: run.driver,
-    backslashEscapes: run.backslashEscapes,
+    backslashEscapes,
     statements: run.statements,
     names,
     values: run.parameters,

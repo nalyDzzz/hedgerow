@@ -710,7 +710,20 @@ export const useStore = create<State>()((set, get) => {
         connection: connection.name,
         database: tab.database,
         statements,
-        backslashEscapes: readsBackslashAsEscape(tab.id),
+        backslashEscapes: knownBackslashReading(tab.id),
+        openSession: async () => {
+          let session: string | null
+          try {
+            session = await sessionFor(tab.id)
+          } catch (error) {
+            throw new Error(
+              `The session could not be opened to find out how it reads a backslash, which decides how the values are written. ${message(error)}`,
+            )
+          }
+          // The tab was closed while it opened: nothing is asked or run.
+          if (session === null) throw new Error('The tab was closed.')
+          return readsBackslashAsEscape(tab.id)
+        },
         parameters: tab.parameters,
         remember: (values) => patchTab(tab.id, (latest) => ({ parameters: { ...latest.parameters, ...values } })),
       })
@@ -1721,10 +1734,15 @@ export function useActiveConnection(): SavedConnection | undefined {
  * MySQL reads one unless it is told otherwise.
  */
 export function readsBackslashAsEscape(tabId: string): boolean {
+  return knownBackslashReading(tabId) ?? true
+}
+
+/** The same, but null when no session on the tab's connection has said yet. */
+export function knownBackslashReading(tabId: string): boolean | null {
   const state = useStore.getState()
   const tab = state.tabs.find((each) => each.id === tabId)
-  if (!tab) return true
-  return tab.backslashEscapes ?? state.live[tab.connectionId]?.backslashEscapes ?? true
+  if (!tab) return null
+  return tab.backslashEscapes ?? state.live[tab.connectionId]?.backslashEscapes ?? null
 }
 
 export function useActiveTab(): Tab | undefined {
