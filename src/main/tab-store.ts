@@ -8,6 +8,7 @@ interface Row {
   database: string | null
   sql: string
   active: number
+  row_limit: number | null
 }
 
 /** Throws unless `value` is a tab as the renderer sends it, and gives back only the fields that are kept. */
@@ -24,13 +25,17 @@ function keptTab(value: unknown): KeptTab {
   ) {
     throw new Error('A tab to keep is missing a field.')
   }
-  return { id: tab.id, connectionId: tab.connectionId, title: tab.title, database: tab.database, sql: tab.sql }
+  const kept: KeptTab = { id: tab.id, connectionId: tab.connectionId, title: tab.title, database: tab.database, sql: tab.sql }
+  // A row limit that is not a whole number of rows is left out, and the tab comes back with the usual one.
+  if (Number.isSafeInteger(tab.rowLimit) && (tab.rowLimit as number) > 0) kept.rowLimit = tab.rowLimit as number
+  return kept
 }
 
 /**
  * The query tabs that were open when the app last closed, kept in the app's SQLite
  * file so that they come back when it starts again. A tab is kept as what it was set
- * to run: its SQL, its connection and its database. Its results never are.
+ * to run: its SQL, its connection, its database and its row limit. Its results never
+ * are, and nor are the values given for its parameters.
  */
 export class TabStore {
   constructor(private readonly db: DatabaseSync) {
@@ -42,9 +47,13 @@ export class TabStore {
         title         TEXT NOT NULL,
         database      TEXT,
         sql           TEXT NOT NULL,
-        active        INTEGER NOT NULL DEFAULT 0
+        active        INTEGER NOT NULL DEFAULT 0,
+        row_limit     INTEGER
       )
     `)
+    // Tabs kept by a build from before the row limit was.
+    const columns = db.prepare('PRAGMA table_info(tabs)').all() as unknown as { name: string }[]
+    if (!columns.some((column) => column.name === 'row_limit')) db.exec('ALTER TABLE tabs ADD COLUMN row_limit INTEGER')
   }
 
   /** The tabs as they were last kept, in the order they were in. */
@@ -57,6 +66,7 @@ export class TabStore {
         title: row.title,
         database: row.database,
         sql: row.sql,
+        ...(row.row_limit === null ? {} : { rowLimit: row.row_limit }),
       })),
       activeTabId: rows.find((row) => row.active)?.id ?? null,
     }
@@ -67,13 +77,14 @@ export class TabStore {
     if (!Array.isArray(kept?.tabs)) throw new Error('There are no tabs to keep.')
     const tabs = kept.tabs.map(keptTab)
     const insert = this.db.prepare(
-      'INSERT INTO tabs (position, id, connection_id, title, database, sql, active) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO tabs (position, id, connection_id, title, database, sql, active, row_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     )
     this.db.exec('BEGIN')
     try {
       this.db.exec('DELETE FROM tabs')
       tabs.forEach((tab, position) => {
-        insert.run(position, tab.id, tab.connectionId, tab.title, tab.database, tab.sql, tab.id === kept.activeTabId ? 1 : 0)
+        const active = tab.id === kept.activeTabId ? 1 : 0
+        insert.run(position, tab.id, tab.connectionId, tab.title, tab.database, tab.sql, active, tab.rowLimit ?? null)
       })
       this.db.exec('COMMIT')
     } catch (error) {

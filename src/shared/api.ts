@@ -81,13 +81,18 @@ export interface SessionInfo {
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
-/** A query tab as it is kept while the app is closed: what it was set to run, without its results. */
+/**
+ * A query tab as it is kept while the app is closed: what it was set to run, without its results.
+ * Nor the values given for its parameters, which are kept in memory only.
+ */
 export interface KeptTab {
   id: string
   connectionId: string
   title: string
   database: string | null
   sql: string
+  /** How many rows a statement shows at most. Absent for a tab kept before it was. */
+  rowLimit?: number
 }
 
 /** The query tabs that were open, in order, and the one that was showing. */

@@ -56,6 +56,35 @@ describe('keeping query tabs', () => {
     after.close()
   })
 
+  it('keeps the row limit of a tab', () => {
+    const store = new TabStore(new DatabaseSync(':memory:'))
+    store.keep({ tabs: [{ ...first, rowLimit: 5000 }, second], activeTabId: 'a' })
+    expect(store.load().tabs).toEqual([{ ...first, rowLimit: 5000 }, second])
+  })
+
+  it('leaves out a row limit that is not a number of rows', () => {
+    const store = new TabStore(new DatabaseSync(':memory:'))
+    for (const rowLimit of [0, -1, 2.5, '5000', Number.POSITIVE_INFINITY, null]) {
+      store.keep({ tabs: [{ ...first, rowLimit } as unknown as KeptTab], activeTabId: 'a' })
+      expect(store.load().tabs, String(rowLimit)).toEqual([first])
+    }
+  })
+
+  it('brings back tabs kept before the row limit was', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(`
+      CREATE TABLE tabs (
+        position INTEGER PRIMARY KEY, id TEXT NOT NULL, connection_id TEXT NOT NULL, title TEXT NOT NULL,
+        database TEXT, sql TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO tabs (position, id, connection_id, title, database, sql, active) VALUES (0, 'a', 'local', 'Query 1', 'shop', 'SELECT 1;', 1);
+    `)
+    const store = new TabStore(db)
+    expect(store.load()).toEqual({ tabs: [first], activeTabId: 'a' })
+    store.keep({ tabs: [{ ...first, rowLimit: 500 }], activeTabId: 'a' })
+    expect(store.load().tabs).toEqual([{ ...first, rowLimit: 500 }])
+  })
+
   it('keeps nothing new when a tab is not one, and leaves what was kept alone', () => {
     const store = new TabStore(new DatabaseSync(':memory:'))
     store.keep({ tabs: [first], activeTabId: 'a' })

@@ -23,7 +23,7 @@ import { checkBeforeRunning, type RunPurpose } from './before-run'
 import { keepInHistory, sendHistoryNow } from './history-queue'
 import { SYSTEM_DATABASES, nodeKey } from './lib/find-in-tree'
 import { plainNumber } from './lib/format'
-import { lastQueryNumber } from './lib/kept-tabs'
+import { keptRowLimit, lastQueryNumber } from './lib/kept-tabs'
 import type { LocalOrder } from './lib/order'
 import { commentLines, programTabText } from './lib/programs'
 import type { CellSelection } from './lib/selection'
@@ -1084,9 +1084,10 @@ export const useStore = create<State>()((set, get) => {
 
     restoreTabs(kept) {
       // A table tab comes back as the statement it showed: it is not a view of the table any more.
-      const restored = kept.tabs.map((tab) =>
-        blankTab(tab.connectionId, { title: tab.title, database: tab.database, sql: tab.sql }, tab.id),
-      )
+      const restored = kept.tabs.map((tab) => {
+        const blank = blankTab(tab.connectionId, { title: tab.title, database: tab.database, sql: tab.sql }, tab.id)
+        return { ...blank, rowLimit: keptRowLimit(tab, ROW_LIMITS, blank.rowLimit) }
+      })
       if (restored.length === 0) return
       // New tabs count on from the ones that came back.
       queryCounter = Math.max(queryCounter, lastQueryNumber(restored.map((tab) => tab.title)))
