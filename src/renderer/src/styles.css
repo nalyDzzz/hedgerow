@@ -439,4 +439,134 @@
       inset 0 0 0 1.5px var(--tint),
       1px 0 0 var(--border-strong);
   }
+
+  /* ---------- Record view: one row as a list of its fields ---------- */
+  .record-field {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    min-height: 28px;
+    border-bottom: 1px solid var(--grid-line);
+    font-size: 12px;
+    cursor: default;
+  }
+  .record-name {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    width: 38%;
+    max-width: 220px;
+    height: 27px;
+    padding: 0 8px 0 12px;
+    color: var(--muted-foreground);
+    border-right: 1px solid var(--grid-line);
+  }
+  .record-value {
+    flex: 1;
+    min-width: 0;
+    height: 27px;
+    padding: 0 10px;
+    overflow: hidden;
+    line-height: 27px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-family: var(--font-mono);
+  }
+  .record-value[data-number] {
+    font-variant-numeric: tabular-nums;
+  }
+  .record-open {
+    flex: 1;
+    min-width: 0;
+    padding: 1px 4px 8px 10px;
+  }
+  .record-text {
+    max-height: 260px;
+    margin: 0;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .record-field[data-open] {
+    background: var(--tint-soft);
+    box-shadow: inset 2px 0 0 var(--tint);
+  }
+  .record-field[data-open] .record-name {
+    color: var(--foreground);
+    font-weight: 500;
+  }
+
+  /* Unsaved values are marked as in the grid: by weight and a corner, not by a color of their own. */
+  .record-field[data-changed]:not([data-open]),
+  .record-field[data-new]:not([data-open]) {
+    background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  }
+  .record-field[data-changed] .record-value,
+  .record-field[data-changed] .record-text,
+  .record-field[data-new] .record-value,
+  .record-field[data-new] .record-text {
+    font-weight: 600;
+  }
+  .record-field[data-changed]::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    border-top: 7px solid var(--foreground);
+    border-right: 7px solid transparent;
+  }
+  .record-field[data-deleted] .record-value,
+  .record-field[data-deleted] .record-text {
+    color: var(--faint);
+    text-decoration: line-through;
+  }
+
+  /* The box that takes a field's value's place while it is edited. */
+  .record-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 2px;
+  }
+  .record-editor input,
+  .record-editor textarea {
+    width: 100%;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 4px;
+    outline: none;
+    background: var(--background);
+    color: var(--foreground);
+    box-shadow: inset 0 0 0 1.5px var(--tint);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  .record-editor input::placeholder,
+  .record-editor textarea::placeholder {
+    color: var(--faint);
+    font-style: italic;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+  .record-editor button {
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-style: italic;
+    letter-spacing: 0.04em;
+  }
+  .record-editor button:hover {
+    color: var(--foreground);
+    background: var(--border-strong);
+  }
 }

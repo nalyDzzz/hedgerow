@@ -109,7 +109,7 @@ const NO_NEW_ROWS: NewRow[] = []
  * What a cell of a new row says while it has not been given a value: who will
  * decide it. Null for a column that stores nothing, such as an expression.
  */
-function unsetLabels(result: RowsResult): (string | null)[] {
+export function unsetLabels(result: RowsResult): (string | null)[] {
   const { editing } = result
   return result.columns.map((column, index) => {
     if (!editing?.adding || !column.source) return null
@@ -120,7 +120,7 @@ function unsetLabels(result: RowsResult): (string | null)[] {
   })
 }
 
-function renderValue(value: CellValue, column: ResultColumn): ReactNode {
+export function renderValue(value: CellValue, column: ResultColumn): ReactNode {
   if (value === null) return <span className="cell-null">NULL</span>
   if (isBinary(value)) {
     return (
@@ -138,7 +138,7 @@ function renderValue(value: CellValue, column: ResultColumn): ReactNode {
 }
 
 /** A value that a one-line box would damage or cannot show whole. */
-function needsRoom(value: CellValue | undefined): boolean {
+export function needsRoom(value: CellValue | undefined): boolean {
   return typeof value === 'string' && (value.length > MAX_CELL_CHARS || /[\r\n]/.test(value))
 }
 
@@ -492,8 +492,13 @@ interface ResultsGridProps {
   onArrange?(change: ColumnChange): void
   /** Asks to open the list of columns, where one is found, hidden, moved or pinned. */
   onManageColumns?(): void
-  /** Changes when something outside the grid asks it to bring the selected cell into view. */
+  /**
+   * Changes when something outside the grid asks it to bring the selected cell
+   * into view. It takes the keyboard only when `claimFocus` says so.
+   */
   revealRequest?: number
+  /** Asks to show the selected row as a list of fields, or to stop. */
+  onRecordView?(): void
 }
 
 export function ResultsGrid({
@@ -524,6 +529,7 @@ export function ResultsGrid({
   onArrange,
   onManageColumns,
   revealRequest,
+  onRecordView,
 }: ResultsGridProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const [editor, setEditor] = useState<(CellRef & { initial: string; typed: boolean }) | null>(null)
@@ -910,11 +916,15 @@ export function ResultsGrid({
     return true
   }
 
+  /** The last request to bring the selected cell into view that was answered. */
+  const revealed = useRef(revealRequest)
   // A new row is added below the last one, which is usually out of view.
   useEffect(() => {
     if (!selected) return
+    const asked = revealRequest !== revealed.current
+    revealed.current = revealRequest
     const wanted = claimFocus()
-    if (!wanted && !revealNext.current) return
+    if (!wanted && !revealNext.current && !asked) return
     revealNext.current = false
     reveal(selected)
     if (wanted) scroller.current?.focus({ preventScroll: true })
@@ -1001,6 +1011,12 @@ export function ResultsGrid({
     if (event.key === 'F12' && mod && !event.altKey && !event.shiftKey && onManageColumns) {
       event.preventDefault()
       onManageColumns()
+      return
+    }
+    // Ctrl+Shift+Enter, as in DataGrip, shows the row as a list of fields.
+    if (event.key === 'Enter' && mod && event.shiftKey && !event.altKey && onRecordView) {
+      event.preventDefault()
+      onRecordView()
       return
     }
     if (!selected || total === 0) return

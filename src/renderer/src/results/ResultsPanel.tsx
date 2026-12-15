@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, LoaderCircle, Lock, PanelRight, Pencil, Plus, Undo2, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, LoaderCircle, Lock, PanelRight, Pencil, Plus, TableProperties, Undo2, X } from 'lucide-react'
 import type { SavedFile } from '@shared/api'
 import type { CellValue, ErrorResult, OkResult, RowsResult } from '@shared/driver'
 import { Button } from '@/components/ui/button'
@@ -28,6 +28,7 @@ import { ColumnsMenu } from './ColumnsMenu'
 import { FindBar } from './FindBar'
 import { Pager } from './Pager'
 import { PlanView } from './PlanView'
+import { RecordView } from './RecordView'
 import { COPY_FORMATS, ResultsGrid, type CopiedCells, type CopyFormat } from './ResultsGrid'
 import { ExportButton } from './ExportButton'
 import { SaveChangesDialog, type SavePlan } from './SaveChangesDialog'
@@ -226,6 +227,10 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const [plan, setPlan] = useState<(SavePlan & { tabId: string; entryId: number; staged: StagedChanges }) | null>(null)
   /** Set by a button out here that moves the selection in the grid, for the grid to pick up. */
   const gridWanted = useRef(false)
+  /** The panel beside the grid shows the selected row as a list of fields, instead of one value. */
+  const [recordView, setRecordView] = useState(false)
+  /** Set when the record view was asked for, for it to take the keyboard. */
+  const recordWanted = useRef(false)
   /**
    * What the last Copy as or Export did, in the result it was done in: what it copied, or why it could not.
    * An export names the file it wrote after the text.
@@ -351,6 +356,15 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
     const at = Math.min(Math.max(drawn.positionOf(selected.col), 0), after.count - 1)
     selectCell(tab.id, { row: selected.row, col: after.colAt(at) })
   }
+
+  /** Shows the selected row as a list of fields beside the grid, and gives it the keyboard. */
+  const openRecordView = () => {
+    recordWanted.current = true
+    setRecordView(true)
+    setInspectorOpen(true)
+  }
+  const recordOpen = inspectorOpen && recordView
+  const valueOpen = inspectorOpen && !recordView
 
   /** Goes to a column in the grid, in the row the keyboard is in, showing the column first if it is hidden. */
   const jumpToColumn = (col: number) => {
@@ -718,13 +732,33 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
             onJump={jumpToColumn}
           />
         )}
+        {gridShown && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={
+              recordOpen
+                ? 'Hide record view'
+                : `Show the selected row as a list of fields (${shortcut(MOD, 'Shift', 'Enter')} in the grid)`
+            }
+            aria-label="Record view"
+            aria-pressed={recordOpen}
+            className={cn(recordOpen && 'bg-muted text-foreground')}
+            onClick={() => (recordOpen ? setInspectorOpen(false) : openRecordView())}
+          >
+            <TableProperties />
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
-          title={inspectorOpen ? 'Hide value panel' : 'Show value panel'}
-          aria-pressed={inspectorOpen}
-          className={cn(inspectorOpen && 'bg-muted text-foreground')}
-          onClick={() => setInspectorOpen(!inspectorOpen)}
+          title={valueOpen ? 'Hide value panel' : 'Show value panel'}
+          aria-pressed={valueOpen}
+          className={cn(valueOpen && 'bg-muted text-foreground')}
+          onClick={() => {
+            setRecordView(false)
+            setInspectorOpen(!valueOpen)
+          }}
         >
           <PanelRight />
         </Button>
@@ -852,7 +886,10 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                 setCopied((last) => (last?.failed ? null : last))
                 selectCell(tab.id, selection)
               }}
-              onOpen={() => setInspectorOpen(true)}
+              onOpen={() => {
+                setRecordView(false)
+                setInspectorOpen(true)
+              }}
               onEditInPanel={(cell) => {
                 setPanelEdit((last) => ({ cell: `${cell.row}:${cell.col}`, request: (last?.request ?? 0) + 1 }))
                 setInspectorOpen(true)
@@ -896,6 +933,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
               onArrange={arrangeColumns}
               onManageColumns={() => setColumnsOpen(true)}
               revealRequest={revealRequest}
+              onRecordView={() => (recordOpen ? setInspectorOpen(false) : openRecordView())}
             />
           )}
         </div>
@@ -904,7 +942,46 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
           <>
             <ResizeHandle axis="x" reverse value={inspectorWidth} min={240} max={900} onChange={setInspectorWidth} />
             <div className="shrink-0" style={{ width: inspectorWidth }}>
-              {selected ? (
+              {recordView ? (
+                selected ? (
+                  <RecordView
+                    // Starts over for another result: an edit open here was for a row of the last one.
+                    key={entry?.id}
+                    result={rowsResult}
+                    staged={staged}
+                    cell={selected}
+                    layout={layout}
+                    drawn={drawn}
+                    editable={!tab.running}
+                    editRequest={editInPanel ? panelEdit.request : null}
+                    claimFocus={() => {
+                      const wanted = recordWanted.current
+                      recordWanted.current = false
+                      return wanted
+                    }}
+                    onSelect={(cell) => {
+                      // An edit the grid handed over has been started, and must not start again.
+                      setPanelEdit(null)
+                      setCopied((last) => (last?.failed ? null : last))
+                      selectCell(tab.id, cell)
+                      // The grid follows, and keeps the row in view, without taking the keyboard.
+                      setRevealRequest((count) => count + 1)
+                    }}
+                    onStage={(cell, value) => stageCell(tab.id, cell, value)}
+                    onRevert={(cell) => revertCell(tab.id, cell)}
+                    onShowValue={() => setRecordView(false)}
+                    onLeave={(close) => {
+                      if (close) setInspectorOpen(false)
+                      gridWanted.current = true
+                      setRevealRequest((count) => count + 1)
+                    }}
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center border-l border-border p-6 text-center text-[12.5px] text-faint">
+                    Select a cell to see its row, field by field.
+                  </div>
+                )
+              ) : selected ? (
                 <ValueInspector
                   // Remounts for another cell, and each time the grid asks to edit this one.
                   key={`${entry?.id}:${selectedKey}:${editInPanel ? panelEdit.request : 0}`}
