@@ -117,6 +117,10 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
 
     drivers: {
       checkStatements: (driver, statements) => host.call('checkStatements', driver, statements),
+      findParameters: (driver, statements, backslashEscapes) =>
+        host.call('findParameters', driver, statements, backslashEscapes),
+      fillParameters: (driver, statements, values, backslashEscapes) =>
+        host.call('fillParameters', driver, statements, values, backslashEscapes),
     },
 
     updates: {

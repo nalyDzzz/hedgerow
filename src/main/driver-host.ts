@@ -83,6 +83,9 @@ const handlers: Handlers = {
   programSource: (sessionId, program) => session(sessionId).programSource(program),
   programCall: (sessionId, program) => session(sessionId).programCall(program),
   checkStatements: (driver, statements) => drivers[driver].checkStatements(statements),
+  findParameters: (driver, statements, backslashEscapes) => drivers[driver].findParameters(statements, backslashEscapes),
+  fillParameters: (driver, statements, values, backslashEscapes) =>
+    drivers[driver].fillParameters(statements, values, backslashEscapes),
 }
 
 process.parentPort.on('message', async (event) => {

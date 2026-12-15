@@ -12,6 +12,7 @@ import type {
   ProgramScript,
   ExplainOptions,
   ExplainResult,
+  ParameterValue,
   RowCount,
   SaveResult,
   SchemaChange,
@@ -52,8 +53,15 @@ export interface HostMethods {
   planSchemaChange(sessionId: string, change: SchemaChange): SchemaPlan
   programSource(sessionId: string, program: ProgramRef): ProgramScript
   programCall(sessionId: string, program: ProgramRef): ProgramScript
-  /** Needs no session: a driver reads statements without connecting. */
+  // These need no session: a driver reads statements without connecting.
   checkStatements(driver: DriverId, statements: string[]): StatementCheck[]
+  findParameters(driver: DriverId, statements: string[], backslashEscapes: boolean): string[]
+  fillParameters(
+    driver: DriverId,
+    statements: string[],
+    values: Record<string, ParameterValue>,
+    backslashEscapes: boolean,
+  ): string[]
 }
 
 export type HostMethod = keyof HostMethods

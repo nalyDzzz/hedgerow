@@ -11,6 +11,7 @@ import type {
   ProgramScript,
   ExplainOptions,
   ExplainResult,
+  ParameterValue,
   RowCount,
   SaveResult,
   SchemaChange,
@@ -199,6 +200,15 @@ export interface AppApi {
   drivers: {
     /** What the app asks about before it runs each statement. Nothing is run, and nothing is connected to. */
     checkStatements(driver: DriverId, statements: string[]): Promise<StatementCheck[]>
+    /** The names of the parameters statements ask for, such as `${customer}`, each once, in order. */
+    findParameters(driver: DriverId, statements: string[], backslashEscapes: boolean): Promise<string[]>
+    /** The statements with their parameters replaced by these values. Nothing is run. */
+    fillParameters(
+      driver: DriverId,
+      statements: string[],
+      values: Record<string, ParameterValue>,
+      backslashEscapes: boolean,
+    ): Promise<string[]>
   }
   updates: {
     /** The version that is running. */
@@ -280,6 +290,8 @@ export const API_CHANNELS = [
   'sessions:programSource',
   'sessions:programCall',
   'drivers:checkStatements',
+  'drivers:findParameters',
+  'drivers:fillParameters',
   'updates:current',
   'updates:check',
   'updates:download',
