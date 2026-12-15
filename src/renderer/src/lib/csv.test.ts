@@ -82,6 +82,15 @@ describe('taking a file apart into rows', () => {
     expect(parseCsv('', comma)).toEqual({ rows: [], lines: [] })
   })
 
+  it('reads a line with nothing on it as an empty value in a file of one column, as Hedgerow writes a NULL there', () => {
+    expect(parseCsv('value\r\n1\r\n\r\n2\r\n', comma)).toEqual({ rows: [['value'], ['1'], [null], ['2']], lines: [1, 2, 3, 4] })
+    // The last row's line break ends it, and does not start another.
+    expect(parseCsv('value\r\n1\r\n\r\n', comma)).toEqual({ rows: [['value'], ['1'], [null]], lines: [1, 2, 3] })
+    expect(parseCsv('value\n\n\n1', comma).rows).toEqual([['value'], [null], [null], ['1']])
+    // With another text for NULL, an empty line is empty text.
+    expect(parseCsv('value\n\n1\n', { ...comma, nullText: '\\N' }).rows).toEqual([['value'], [''], ['1']])
+  })
+
   it('takes other delimiters and quotes, or none', () => {
     expect(parseCsv("a;'b;c'\n", { delimiter: ';', quote: "'", nullText: '' }).rows).toEqual([['a', 'b;c']])
     expect(parseCsv('a\t"b\n', { delimiter: '\t', quote: '', nullText: '' }).rows).toEqual([['a', '"b']])
@@ -104,6 +113,9 @@ describe('taking a file apart into rows', () => {
     ]
     const written = toCsv([column('a'), column('b'), column('c')], values)
     expect(parseCsv(written, comma).rows).toEqual([['a', 'b', 'c'], ...values])
+    // One column, whose NULLs Export writes as lines with nothing on them, first, between and last.
+    const single: CellValue[][] = [[null], ['1'], [null], [''], [null]]
+    expect(parseCsv(toCsv([column('value')], single), comma).rows).toEqual([['value'], ...single])
   })
 })
 
