@@ -166,6 +166,13 @@ export function SelectionFigures({ result, staged, layout, block, added, onCopy 
     return () => observer.disconnect()
   }, [list])
 
+  /**
+   * What had the keyboard when the menu of every figure opened: the grid, after a
+   * click, which takes it back when the menu closes, as it keeps it after a click on
+   * a figure in the bar. Opened from the keyboard, it is the menu's own button.
+   */
+  const keyboardBefore = useRef<HTMLElement | null>(null)
+
   // The database holds rows before or after the loaded ones, and the selection reaches the end they would be at.
   const offset = result.offset ?? 0
   const lastLoaded = layout.count - added - 1
@@ -218,7 +225,12 @@ export function SelectionFigures({ result, staged, layout, block, added, onCopy 
             ))}
           </div>
           {fits !== null && (
-            <DropdownMenu>
+            <DropdownMenu
+              onOpenChange={(open) => {
+                // Asked before the menu takes the keyboard, and a click on the button does not take it.
+                if (open) keyboardBefore.current = document.activeElement as HTMLElement | null
+              }}
+            >
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
@@ -229,7 +241,16 @@ export function SelectionFigures({ result, staged, layout, block, added, onCopy 
                   <Ellipsis className="size-3.5" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={(event) => {
+                  const before = keyboardBefore.current
+                  keyboardBefore.current = null
+                  if (!before || before === document.body || !before.isConnected) return
+                  event.preventDefault()
+                  before.focus({ preventScroll: true })
+                }}
+              >
                 {list.map((figure) => (
                   <DropdownMenuItem
                     key={figure.label}
