@@ -1715,7 +1715,7 @@ export const useStore = create<State>()((set, get) => {
       try {
         return await api.sessions.rowsAsSql(sessionId, request)
       } catch (error) {
-        throw new Error(await explainFailure(id, sessionId, error, 'Copy again to reconnect.'))
+        throw new Error(await explainFailure(id, sessionId, error, 'Try again to reconnect.'))
       }
     },
 

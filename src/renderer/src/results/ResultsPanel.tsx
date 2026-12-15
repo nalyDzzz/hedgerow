@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, LoaderCircle, Lock, PanelRight, Pencil, Plus, Undo2, X } from 'lucide-react'
+import type { SavedFile } from '@shared/api'
 import type { CellValue, ErrorResult, OkResult, RowsResult } from '@shared/driver'
 import { Button } from '@/components/ui/button'
 import { ResizeHandle } from '@/components/ResizeHandle'
@@ -24,6 +25,7 @@ import { FindBar } from './FindBar'
 import { Pager } from './Pager'
 import { PlanView } from './PlanView'
 import { COPY_FORMATS, ResultsGrid, type CopiedCells, type CopyFormat } from './ResultsGrid'
+import { ExportButton } from './ExportButton'
 import { SaveChangesDialog, type SavePlan } from './SaveChangesDialog'
 import { SelectionFigures } from './SelectionFigures'
 import { StatementButton } from './StatementButton'
@@ -218,8 +220,17 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   const [plan, setPlan] = useState<(SavePlan & { tabId: string; entryId: number; staged: StagedChanges }) | null>(null)
   /** Set by a button out here that moves the selection in the grid, for the grid to pick up. */
   const gridWanted = useRef(false)
-  /** What the last Copy as did, in the result it was done in: what it copied, or why it could not. */
-  const [copied, setCopied] = useState<{ tabId: string; entryId: number; text: string; failed: boolean } | null>(null)
+  /**
+   * What the last Copy as or Export did, in the result it was done in: what it copied, or why it could not.
+   * An export names the file it wrote after the text.
+   */
+  const [copied, setCopied] = useState<{
+    tabId: string
+    entryId: number
+    text: string
+    failed: boolean
+    file?: SavedFile
+  } | null>(null)
 
   const entry = tab.results[tab.activeResult] as ResultEntry | undefined
   const rowsResult = entry?.result.kind === 'rows' ? entry.result : null
@@ -333,7 +344,8 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
   // Said for a moment. Why a copy failed stays until it is read and put away, or something else is done.
   useEffect(() => {
     if (!copied || copied.failed) return
-    const timer = setTimeout(() => setCopied(null), 3500)
+    // Long enough to click the name of a file that was exported, to see it in its folder.
+    const timer = setTimeout(() => setCopied(null), copied.file ? 10_000 : 3500)
     return () => clearTimeout(timer)
   }, [copied])
   const copyNote = copied && copied.tabId === tab.id && copied.entryId === entry?.id ? copied : null
@@ -485,6 +497,16 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
           <span className="flex min-w-0 items-center gap-1 text-muted-foreground" role="status">
             <CircleCheck className="size-3.5 shrink-0 text-tint" />
             <span className="truncate">{copyNote.text}</span>
+            {copyNote.file && (
+              <button
+                type="button"
+                className="min-w-0 truncate font-medium text-foreground underline-offset-2 hover:underline"
+                title={`Show ${copyNote.file.path} in its folder`}
+                onClick={() => void window.api.files.show(copyNote.file!.path)}
+              >
+                {copyNote.file.name}
+              </button>
+            )}
           </span>
         )}
         {figuresFor && rowsResult && (
@@ -552,6 +574,18 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
           </span>
         )}
         {(showNote || changes > 0 || editing) && <div className="mx-0.5 h-3.5 w-px shrink-0 bg-border" />}
+
+        {rowsResult && entry && (
+          <ExportButton
+            result={rowsResult}
+            table={table}
+            situation={{ total: entry.total, unsaved: changes, searched: lookedFor !== '', ordered: order !== null }}
+            disabled={tab.running}
+            writeSql={(result) => rowsAsSql(tab.id, { kind: 'insert', columns: result.columns, rows: result.rows })}
+            onSaved={(file, text) => setCopied({ tabId: tab.id, entryId: entry.id, text, failed: false, file })}
+            onFailed={(text) => setCopied({ tabId: tab.id, entryId: entry.id, text, failed: true })}
+          />
+        )}
 
         <label
           className="flex shrink-0 items-center gap-1.5 text-muted-foreground"

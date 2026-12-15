@@ -173,6 +173,48 @@ describe('JSON', () => {
   })
 })
 
+describe('a result with every kind of value', () => {
+  const columns = [
+    column('id', 'number', 'INT'),
+    column('note'),
+    column('doc', 'json'),
+    column('raw', 'binary', 'VARBINARY'),
+    column('price', 'number', 'DECIMAL'),
+    column('at', 'datetime'),
+  ]
+  const rows: CellValue[][] = [
+    [1, 'Smith, "Jo"\nsecond line', '{"a": [1, 2.50], "b": "x,y"}', { type: 'binary', bytes: 2, preview: 'beef' }, '12345678901234567890.50', '2026-01-02 03:04:05'],
+    [2, null, null, null, null, null],
+    [3, '', '[]', { type: 'binary', bytes: 0, preview: '' }, '0.00', '0000-00-00 00:00:00'],
+  ]
+
+  it('is written as CSV, one line per row however many lines a value has', () => {
+    expect(toCsv(columns, rows)).toBe(
+      'id,note,doc,raw,price,at\r\n' +
+        '1,"Smith, ""Jo""\nsecond line","{""a"": [1, 2.50], ""b"": ""x,y""}",0xbeef,12345678901234567890.50,2026-01-02 03:04:05\r\n' +
+        '2,,,,,\r\n' +
+        '3,"",[],0x,0.00,0000-00-00 00:00:00\r\n',
+    )
+  })
+
+  it('is written as JSON that reads back as the same values', () => {
+    const text = toJson(columns, rows)
+    expect(text).toContain('"price": 12345678901234567890.50')
+    expect(JSON.parse(text)).toEqual([
+      {
+        id: 1,
+        note: 'Smith, "Jo"\nsecond line',
+        doc: { a: [1, 2.5], b: 'x,y' },
+        raw: '0xbeef',
+        price: 12345678901234567890.5,
+        at: '2026-01-02 03:04:05',
+      },
+      { id: 2, note: null, doc: null, raw: null, price: null, at: null },
+      { id: 3, note: '', doc: [], raw: '0x', price: 0, at: '0000-00-00 00:00:00' },
+    ])
+  })
+})
+
 describe('choosing a format', () => {
   it('writes the rows in the format asked for', () => {
     const columns = [column('a')]
