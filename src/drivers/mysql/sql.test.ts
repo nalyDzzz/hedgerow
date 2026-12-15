@@ -484,6 +484,15 @@ describe('taking a statement apart', () => {
     expect(texts('SELECT 1 /*!50000 AS people */ FROM t')).toEqual(['SELECT', '1', 'AS', 'people', 'FROM', 't'])
   })
 
+  it('keeps only the comments a server of a given version runs', () => {
+    const sql = 'SELECT 1 /*! + 2 */ /*!50000 + 3 */ /*!99999 + 4 */'
+    const at = (version: number | boolean) => tokenize(sql, usual, version).map((token) => token.text)
+    expect(at(false)).toEqual(['SELECT', '1'])
+    expect(at(0)).toEqual(['SELECT', '1', '+', '2'])
+    expect(at(80000)).toEqual(['SELECT', '1', '+', '2', '+', '3'])
+    expect(at(99999)).toEqual(['SELECT', '1', '+', '2', '+', '3', '+', '4'])
+  })
+
   it('tells the three kinds of quote apart and takes the quotes off', () => {
     expect(tokenize('`a``b` "c""d" \'e\'\'f\'', usual)).toEqual([
       { kind: 'name', text: 'a`b' },
@@ -726,6 +735,14 @@ describe('a statement that changes every row of a table', () => {
   it('is found when an older server would leave out a WHERE in a /*! comment', () => {
     expect(tablesOf('DELETE FROM t /*!99999 WHERE id = 1 */')).toEqual(['t'])
     expect(tablesOf('DELETE FROM t WHERE /*!50000 1 OR */ id = 1')).toEqual(['t'])
+  })
+
+  it('is found when a server between two /*! versions runs one comment and not the other', () => {
+    // MySQL 8.4 runs DELETE FROM t: the FROM is for 5.0 and later, the WHERE only for a version that does not exist.
+    expect(tablesOf('DELETE /*!50000 FROM t */ /*!99999 WHERE id = 1 */')).toEqual(['t'])
+    expect(tablesOf('DELETE FROM t /*!80000 WHERE 1 */ /*!90000 AND id = 1 */')).toEqual(['t'])
+    // Comments for the same version are run together, or not at all.
+    expect(tablesOf('DELETE /*!50000 FROM t */ /*!50000 WHERE id = 1 */')).toBeNull()
   })
 
   it('says when only a LIMIT holds it back', () => {

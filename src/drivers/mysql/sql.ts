@@ -329,8 +329,10 @@ const WORD = /[\w$\u0080-\uffff]+/y
  * Comments and white space are left out, except that what a `/*! ... *\/`
  * comment holds is kept: the server runs it. With `executable` false, such a
  * comment is left out too, as a server older than the version it names leaves it.
+ * With a version number, as a server of that version reads it: only a comment
+ * that names that version, an older one or none is kept.
  */
-export function tokenize(sql: string, mode: SqlMode, executable = true): Token[] {
+export function tokenize(sql: string, mode: SqlMode, executable: boolean | number = true): Token[] {
   const found: Token[] = []
   let at = 0
   while (at < sql.length) {
@@ -340,7 +342,10 @@ export function tokenize(sql: string, mode: SqlMode, executable = true): Token[]
     } else if (char === '#' || (sql.startsWith('--', at) && (at + 2 === sql.length || /\s/.test(sql[at + 2])))) {
       const end = sql.indexOf('\n', at)
       at = end < 0 ? sql.length : end + 1
-    } else if (executable && sql.startsWith('/*!', at)) {
+    } else if (
+      sql.startsWith('/*!', at) &&
+      (executable === true || (executable !== false && versionNamed(sql, at) <= executable))
+    ) {
       // Only the marker and the version number go. The end of the comment goes below.
       at += 3
       while (/\d/.test(sql[at] ?? '')) at += 1
@@ -381,6 +386,14 @@ export function tokenize(sql: string, mode: SqlMode, executable = true): Token[]
     }
   }
   return found
+}
+
+const VERSION = /\d*/y
+
+/** The version the `/*!` comment at `at` names, such as 80000 for 8.0.0. 0 when it names none: every server runs it. */
+function versionNamed(sql: string, at: number): number {
+  VERSION.lastIndex = at + 3
+  return Number(VERSION.exec(sql)?.[0] || 0)
 }
 
 /**
@@ -462,13 +475,19 @@ const LEADING_SPACE_AND_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|#[^\n]*(?:\n|$)|\/\
 /**
  * Every way the server may read a statement: a quote that only one way of
  * reading strings closes could hide a word, and a server older than the
- * version a `/*!` comment names leaves out what the comment holds.
+ * version a `/*!` comment names leaves out what the comment holds. Comments
+ * that name different versions are read as each of those servers reads them:
+ * one between two versions runs the older comment and leaves out the newer.
  */
 function readings(sql: string): Token[][] {
-  return [true, false].flatMap((backslashEscapes) => [
-    tokenize(sql, { backslashEscapes }),
-    tokenize(sql, { backslashEscapes }, false),
-  ])
+  const servers: (boolean | number)[] = [false]
+  for (const comment of sql.matchAll(/\/\*!/g)) {
+    const version = versionNamed(sql, comment.index)
+    if (!servers.includes(version)) servers.push(version)
+  }
+  return [true, false].flatMap((backslashEscapes) =>
+    servers.map((server) => tokenize(sql, { backslashEscapes }, server)),
+  )
 }
 
 /** Finds things in a list of tokens. */
