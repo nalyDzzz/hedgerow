@@ -8,8 +8,8 @@ import { EditorView, drawSelection, keymap, lineNumbers } from '@codemirror/view
 import { MYSQL } from '@/lib/sql'
 import { appearance } from './setup'
 
-/** Read-only, selectable text with syntax colors: foldable JSON, or SQL. */
-export function CodeView({ value, language = 'json' }: { value: string; language?: 'json' | 'sql' }) {
+/** Read-only, selectable text with syntax colors: foldable JSON, or SQL. Plain text has none. */
+export function CodeView({ value, language = 'json' }: { value: string; language?: 'json' | 'sql' | 'text' }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
 
@@ -22,7 +22,11 @@ export function CodeView({ value, language = 'json' }: { value: string; language
           EditorState.readOnly.of(true),
           EditorView.lineWrapping,
           // A statement can span lines, so numbered lines would not number statements.
-          ...(language === 'json' ? [lineNumbers(), foldGutter(), json(), keymap.of(foldKeymap)] : [sql({ dialect: MYSQL })]),
+          ...(language === 'json'
+            ? [lineNumbers(), foldGutter(), json(), keymap.of(foldKeymap)]
+            : language === 'sql'
+              ? [sql({ dialect: MYSQL })]
+              : []),
           drawSelection(),
           bracketMatching(),
           highlightSelectionMatches(),
