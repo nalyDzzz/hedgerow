@@ -902,12 +902,13 @@ export function ResultsGrid({
   /**
    * Starts editing a cell. `typed` is the key that started it, which replaces
    * the old value. A value with line breaks, or too long to see whole, is
-   * edited in the value panel instead: a one-line box would flatten it.
+   * edited in the value panel instead: a one-line box would flatten it. So is
+   * a JSON column's, which the panel lays out and colors as it shows it.
    */
   const startEdit = (cell: CellRef, typed?: string) => {
     if (!canChange(cell)) return false
     const value = shown(cell)
-    if (typed === undefined && needsRoom(value)) {
+    if (typed === undefined && (needsRoom(value) || result.columns[cell.col].kind === 'json')) {
       onEditInPanel(cell)
       return true
     }
