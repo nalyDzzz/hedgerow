@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { copyText, plainNumber } from './format'
+import { compactJson, copyText, formatJson, plainNumber } from './format'
 
 describe('comparing numbers by their digits', () => {
   it('reads the same number the same way however it was written', () => {
@@ -36,5 +36,29 @@ describe('what goes to the clipboard', () => {
     expect(copyText({ type: 'binary', bytes: 4096, preview: start })).toBe(
       `0x${start}… (the first 32 of 4,096 bytes)`,
     )
+  })
+})
+
+describe('putting JSON back on one line', () => {
+  // As MySQL returns a JSON column.
+  const stored = [
+    '{"theme": "dark", "limits": {"burst": null, "daily": 10}, "languages": ["en", "de"]}',
+    '[]',
+    '{"a": {}, "b": [], "c": [{}, []]}',
+    '{"note": "a, b: c", "quote": "say \\"hi\\", then: {go}", "path": "C:\\\\dir\\\\"}',
+    '{"big": 12345678901234567890.123456789000, "exp": 1.5e+300, "neg": -0.0}',
+    '"just text"',
+  ]
+
+  it('gives back what MySQL stored once the panel has formatted it', () => {
+    for (const value of stored) expect(compactJson(formatJson(value))).toBe(value)
+  })
+
+  it('writes typed JSON the way MySQL writes it', () => {
+    expect(compactJson('{\n\t"a" :1 ,\r\n  "b":[ 1,2 ]  }\n')).toBe('{"a": 1, "b": [1, 2]}')
+  })
+
+  it('leaves the spaces inside strings alone', () => {
+    expect(compactJson('{ "a  b" : "  c ,\\" d " }')).toBe('{"a  b": "  c ,\\" d "}')
   })
 })

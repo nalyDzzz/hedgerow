@@ -127,3 +127,31 @@ export function formatJson(text: string, indent = 2): string {
   }
   return out
 }
+
+/**
+ * Puts JSON text back on one line, the way MySQL returns a JSON column: a
+ * space after each colon and comma, and none anywhere else outside strings.
+ * Like formatJson, it leaves values as they are written. Give it valid JSON
+ * only. There, a comma or a colon stands between any two values, so taking the
+ * spaces out cannot run two of them together.
+ */
+export function compactJson(text: string): string {
+  let out = ''
+  let inString = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (inString) {
+      out += char
+      if (char === '\\') out += text[++i] ?? ''
+      else if (char === '"') inString = false
+    } else if (char === '"') {
+      inString = true
+      out += char
+    } else if (char === ',' || char === ':') {
+      out += `${char} `
+    } else if (!/\s/.test(char)) {
+      out += char
+    }
+  }
+  return out
+}
