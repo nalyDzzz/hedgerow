@@ -115,7 +115,8 @@ be added without touching the UI.
   must not change anything. A function of your database's own that writes cannot be told apart, so a query
   that calls one would run it again. A table sorted by a column is also sorted by its key, so that a row
   cannot move from one page to another; a query of your own needs an `ORDER BY` that does the same
-- A value panel that formats JSON, including JSON stored in text columns, without altering numbers
+- A value panel that formats JSON, including JSON stored in text columns, without altering numbers.
+  Double-click a cell of a JSON column to edit it there, indented and in the same colors
 - A record view for tables too wide to read across: the selected row as a list of fields, each name beside
   its value, in the order the grid draws the columns. Ctrl+Shift+Enter in the grid opens it (⌘⇧Enter on a
   Mac), and pressed again inside it closes it. Up and Down go to the row before or after, and the grid follows.

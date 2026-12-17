@@ -3,7 +3,8 @@ import { Check, Copy, Pencil, Undo2, X } from 'lucide-react'
 import type { CellValue, ResultColumn } from '@shared/driver'
 import { Button } from '@/components/ui/button'
 import { CodeView } from '@/editor/CodeView'
-import { copyText, formatBytes, formatCount, formatJson, isBinary, looksLikeJson } from '@/lib/format'
+import { TextEditor, type TextEditorHandle } from '@/editor/TextEditor'
+import { compactJson, copyText, formatBytes, formatCount, formatJson, isBinary, looksLikeJson } from '@/lib/format'
 import { MOD, cn, shortcut } from '@/lib/utils'
 
 interface ValueInspectorProps {
@@ -34,8 +35,8 @@ interface ValueInspectorProps {
 
 /**
  * Shows one cell in full. JSON is formatted and foldable, whatever column type
- * holds it. This is also where long text is edited: unlike a cell, it has room
- * for line breaks.
+ * holds it. This is also where long text and JSON are edited: unlike a cell, it
+ * has room for line breaks, and JSON keeps its colors while it is edited.
  */
 export function ValueInspector({
   column,
@@ -73,6 +74,7 @@ export function ValueInspector({
       <ValueEditor
         column={column}
         initial={text}
+        formatted={!raw}
         holds={value === undefined ? 'not set' : 'NULL'}
         nullable={nullable}
         onCancel={() => {
@@ -193,6 +195,8 @@ interface ValueEditorProps {
   column: ResultColumn
   /** The text to start from. Null when the cell holds no text. */
   initial: string | null
+  /** The panel was showing JSON indented rather than raw. */
+  formatted: boolean
   /** What it holds then, shown until something is typed. */
   holds: string
   nullable: boolean
@@ -202,26 +206,39 @@ interface ValueEditorProps {
 }
 
 /**
- * Edits the text exactly as it will be stored. Nothing is reformatted unless
- * Format is pressed, so JSON kept in a text column keeps its own spacing.
+ * Edits the text, with JSON in the same colors as the panel shows it. A JSON
+ * column opens indented, as the panel showed it, and goes back on one line
+ * when it is put in the grid. The server keeps no spacing in a JSON column, so
+ * that changes nothing it stores. Other text is not reformatted unless Format
+ * is pressed, so JSON kept in a text column keeps its own spacing.
  */
-function ValueEditor({ column, initial, holds, nullable, onCancel, onDone }: ValueEditorProps) {
-  const [draft, setDraft] = useState(initial ?? '')
+function ValueEditor({ column, initial, formatted, holds, nullable, onCancel, onDone }: ValueEditorProps) {
+  const jsonColumn = column.kind === 'json'
+  // Both are settled when editing starts. Text typed into an empty box is not colored as it turns into JSON.
+  const [colored] = useState(() => jsonColumn || (initial !== null && looksLikeJson(initial)))
+  const [start] = useState(() =>
+    jsonColumn && formatted && initial !== null && looksLikeJson(initial) ? formatJson(initial) : (initial ?? ''),
+  )
+  const [draft, setDraft] = useState(start)
   // An untouched box changes nothing, so opening a NULL and leaving does not make it an empty string,
   // and a cell of a new row that was only looked at stays not set.
   const touched = useRef(false)
-  const invalidJson = useMemo(() => {
-    if (column.kind !== 'json' || draft.trim() === '') return false
+  const editor = useRef<TextEditorHandle>(null)
+  const validJson = useMemo(() => {
+    if (!jsonColumn) return false
     try {
       JSON.parse(draft)
-      return false
-    } catch {
       return true
+    } catch {
+      return false
     }
-  }, [column.kind, draft])
+  }, [jsonColumn, draft])
+  const invalidJson = jsonColumn && draft.trim() !== '' && !validJson
   const canFormat = useMemo(() => looksLikeJson(draft), [draft])
+  // Written as the server gives it back, a value typed back to what was stored is no change at all.
+  const next = useMemo(() => (validJson ? compactJson(draft) : draft), [validJson, draft])
 
-  const done = () => onDone(touched.current ? draft : undefined)
+  const done = () => onDone(touched.current ? next : undefined)
 
   return (
     <aside className="flex h-full min-w-0 flex-col border-l border-border bg-background">
@@ -234,10 +251,7 @@ function ValueEditor({ column, initial, holds, nullable, onCancel, onDone }: Val
             variant="ghost"
             size="sm"
             title="Indent this JSON. Numbers and text inside it are left as they are."
-            onClick={() => {
-              touched.current = true
-              setDraft(formatJson(draft))
-            }}
+            onClick={() => editor.current?.replace(formatJson(draft))}
           >
             Format
           </Button>
@@ -249,26 +263,18 @@ function ValueEditor({ column, initial, holds, nullable, onCancel, onDone }: Val
         )}
       </header>
 
-      <textarea
-        autoFocus
-        value={draft}
-        spellCheck={false}
-        aria-label={`New value for ${column.name}`}
+      <TextEditor
+        ref={editor}
+        initial={start}
+        json={colored}
+        label={`New value for ${column.name}`}
         placeholder={initial === null && !touched.current ? holds : 'empty text'}
-        className="selectable min-h-0 flex-1 resize-none bg-background p-3 font-mono text-[12px] leading-relaxed text-foreground outline-none placeholder:italic placeholder:text-faint"
-        onChange={(event) => {
+        onChange={(text) => {
           touched.current = true
-          setDraft(event.target.value)
+          setDraft(text)
         }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            onCancel()
-          } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-            event.preventDefault()
-            done()
-          }
-        }}
+        onCancel={onCancel}
+        onDone={done}
       />
 
       {invalidJson && (
@@ -277,7 +283,7 @@ function ValueEditor({ column, initial, holds, nullable, onCancel, onDone }: Val
         </p>
       )}
       <footer className="flex h-10 shrink-0 items-center gap-2 border-t border-border bg-card pl-3 pr-2">
-        <span className="truncate text-[11px] text-faint">{formatCount(draft.length)} characters</span>
+        <span className="truncate text-[11px] text-faint">{formatCount(next.length)} characters</span>
         <div className="flex-1" />
         <Button variant="ghost" onClick={onCancel}>
           Cancel
