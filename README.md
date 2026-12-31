@@ -172,7 +172,25 @@ Each connection has a color. This one is marked red, so there is no mistaking it
 
 ## Get it
 
-Download the latest version from the [releases page](https://github.com/nalyDzzz/hedgerow/releases/latest).
+On Linux and macOS, this installs the latest version. Run it again to update.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nalyDzzz/hedgerow/main/install.sh | sh
+```
+
+It picks the file for your system, checks it against the checksum published with the release, and tells you how to
+remove Hedgerow again:
+
+- **Omarchy and Arch Linux:** installs the package with `pacman`, which asks for your password.
+- **Other Linux:** puts the AppImage in `~/.local/bin/hedgerow` and adds Hedgerow to the app launcher. An AppImage
+  needs FUSE 2. Where that is missing, the script installs it with `apt`, `dnf` or `zypper`, which asks for your
+  password.
+- **macOS:** puts Hedgerow in `/Applications`. macOS does not block an app that was downloaded this way, so
+  the extra step below is not needed. [Read the script](install.sh) first if you would rather know what it does.
+
+### Download it yourself
+
+Each version is on the [releases page](https://github.com/nalyDzzz/hedgerow/releases/latest).
 
 | System | File to download |
 | --- | --- |
@@ -191,9 +209,9 @@ asks for one extra step the first time:
   `xattr -dr com.apple.quarantine /Applications/Hedgerow.app` in Terminal.
 - **Omarchy and Arch Linux:** install the package with `sudo pacman -U` and the path to the file. Hedgerow is
   then in the app launcher, and `hedgerow` starts it from a terminal. `sudo pacman -R hedgerow` removes it.
-- **Other Linux:** make the file executable with `chmod +x`, then run it. On Ubuntu 23.10 and later an AppImage
-  may stop with a sandbox error; starting it with `--no-sandbox` works around that, at the cost of turning
-  Chromium's sandbox off.
+- **Other Linux:** make the file executable with `chmod +x`, then run it. Ubuntu 23.10 and later do not let an
+  AppImage use Chromium's sandbox, so there Hedgerow runs without it. If it stops with a sandbox error all the
+  same, start it with `--no-sandbox`.
 
 Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
 
@@ -273,7 +291,8 @@ has and Ubuntu has in `libarchive-tools`. `pnpm package` builds the app unpacked
 quicker when you only want to try the packaged build.
 
 `pnpm smoke` then starts the packaged app and checks that it works. CI does this on all three systems for
-every change. It also installs the pacman package on a bare Arch Linux, with `scripts/check-arch-package.sh`.
+every change. It also runs `install.sh` with the new installers on Linux and macOS, and on a bare Arch Linux with
+`scripts/check-arch-package.sh`.
 
 ### Making a release
 

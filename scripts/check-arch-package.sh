@@ -1,12 +1,14 @@
 #!/bin/sh
-# Installs the pacman package on a bare Arch Linux and checks that everything the
-# app needs came with it. Run it in a container, with the package's folder at /dist:
+# Installs the pacman package on a bare Arch Linux with install.sh, and checks that everything
+# the app needs came with it. Run it in a container, with the repository at /hedgerow and the
+# checksums beside the package, as in a release:
 #
-#   docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro" archlinux sh /scripts/check-arch-package.sh
+#   (cd dist && sha256sum Hedgerow-* > SHA256SUMS.txt)
+#   docker run --rm -v "$PWD:/hedgerow:ro" archlinux sh /hedgerow/scripts/check-arch-package.sh
 set -eu
 
 pacman -Syu --noconfirm --noprogressbar desktop-file-utils >/dev/null
-pacman -U --noconfirm --noprogressbar /dist/*.pacman
+HEDGEROW_URL=file:///hedgerow/dist sh /hedgerow/install.sh
 
 # Every library the app is linked to, except the one beside it.
 missing=$(ldd /opt/Hedgerow/hedgerow | grep 'not found' || true)
