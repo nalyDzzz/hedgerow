@@ -48,7 +48,10 @@
   --syn-number: oklch(0.52 0.13 60);
   --syn-type: oklch(0.48 0.12 240);
 
+  --radius-small: 4px;
   --radius: 6px;
+  --radius-large: 10px;
+  --font-code: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, monospace;
   color-scheme: light;
 }
 
@@ -123,11 +126,11 @@
   --color-tint-foreground: var(--tint-foreground);
 
   --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, monospace;
+  --font-mono: var(--font-code);
 
-  --radius-sm: 4px;
+  --radius-sm: var(--radius-small);
   --radius-md: var(--radius);
-  --radius-lg: 10px;
+  --radius-lg: var(--radius-large);
 
   --shadow-popover: var(--shadow);
 }
@@ -368,7 +371,7 @@
     height: 18px;
     margin-right: 5px;
     padding: 0 5px;
-    border-radius: 3px;
+    border-radius: var(--radius-small);
     background: var(--muted);
     color: var(--muted-foreground);
     font-size: 10px;
@@ -537,7 +540,7 @@
     width: 100%;
     padding: 4px 8px;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-small);
     outline: none;
     background: var(--background);
     color: var(--foreground);
@@ -557,7 +560,7 @@
   .record-editor button {
     height: 18px;
     padding: 0 5px;
-    border-radius: 3px;
+    border-radius: var(--radius-small);
     background: var(--muted);
     color: var(--muted-foreground);
     font-family: var(--font-mono);

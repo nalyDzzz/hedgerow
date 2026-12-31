@@ -207,7 +207,7 @@ export function PlanView({ plan, sql }: { plan: QueryPlan; sql: string }) {
               aria-pressed={on}
               onClick={() => setRaw(label !== 'Tree')}
               className={cn(
-                'h-5 rounded-[4px] px-2 text-[11.5px]',
+                'h-5 rounded-sm px-2 text-[11.5px]',
                 on ? 'bg-tint-soft font-medium text-foreground' : 'text-muted-foreground hover:bg-muted',
               )}
             >

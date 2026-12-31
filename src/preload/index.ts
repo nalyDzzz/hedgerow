@@ -1,8 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { API_CHANNELS, type AppApi, type IpcEnvelope } from '@shared/api'
+import { API_CHANNELS, OMARCHY_CHANNEL, type AppApi, type IpcEnvelope, type OmarchyTheme } from '@shared/api'
 
 // Builds `window.api` from the channel list: "sessions:execute" becomes api.sessions.execute().
-const api: Record<string, unknown> = { platform: process.platform }
+const desktop: AppApi['desktop'] = {
+  // Asked for without a promise, so that the page has it before it draws anything. The answer is already there.
+  omarchy: ipcRenderer.sendSync(OMARCHY_CHANNEL) as OmarchyTheme | null,
+  onOmarchyChange: (listener) => {
+    ipcRenderer.on(OMARCHY_CHANNEL, (_event, theme: OmarchyTheme) => listener(theme))
+  },
+}
+const api: Record<string, unknown> = { platform: process.platform, desktop }
 
 for (const channel of API_CHANNELS) {
   const [group, method] = channel.split(':')

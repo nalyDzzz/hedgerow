@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { app, BrowserWindow, Menu, nativeTheme, net, shell } from 'electron'
+import { OMARCHY_CHANNEL } from '@shared/api'
 import { APP_NAME } from '@shared/app'
 import windowIcon from '../../build/icon.png?asset'
 import { ConnectionStore } from './connection-store'
@@ -9,19 +10,28 @@ import { DriverHost } from './driver-host-client'
 import { HistoryStore } from './history-store'
 import { registerIpc, TITLE_BAR_HEIGHT } from './ipc'
 import { passwordStore } from './keyring'
+import { hyprlandFolder, Omarchy } from './omarchy'
 import { TabStore } from './tab-store'
 import { installerFor, packageType, UPDATED_ARGUMENT } from './update-install'
 import { Updater } from './updater'
 
 let mainWindow: BrowserWindow | null = null
 const host = new DriverHost()
+/** Followed from the start: Electron takes longer to be ready than this does, so the window need not wait for it. */
+const omarchy = new Omarchy({
+  home: homedir(),
+  hyprland: hyprlandFolder(process.env),
+  onChange: (theme) => mainWindow?.webContents.send(OMARCHY_CHANNEL, theme),
+})
+const omarchyRead = process.platform === 'linux' ? omarchy.start() : Promise.resolve()
 
 // Read by Chromium as it starts, so it has to be said before the app is ready.
 const keyring = passwordStore(process.platform, process.env, app.commandLine.hasSwitch('password-store'))
 if (keyring) app.commandLine.appendSwitch('password-store', keyring)
 
 function createWindow(): void {
-  const dark = nativeTheme.shouldUseDarkColors
+  const theme = omarchy.theme()
+  const dark = theme ? theme.mode === 'dark' : nativeTheme.shouldUseDarkColors
   const window = new BrowserWindow({
     title: APP_NAME,
     width: 1360,
@@ -32,7 +42,7 @@ function createWindow(): void {
     show: false,
     // macOS takes the icon from the app bundle; elsewhere the window carries it.
     ...(process.platform === 'darwin' ? {} : { icon: windowIcon }),
-    backgroundColor: dark ? '#14161b' : '#ffffff',
+    backgroundColor: theme?.colors.background ?? (dark ? '#14161b' : '#ffffff'),
     titleBarStyle: 'hidden',
     titleBarOverlay:
       process.platform === 'darwin'
@@ -51,7 +61,13 @@ function createWindow(): void {
   })
   mainWindow = window
 
-  window.once('ready-to-show', () => window.show())
+  // Shown once there is something to see. On Wayland "ready-to-show" sometimes never comes while a debugger
+  // is attached, as in the smoke test, so a page that has loaded is enough. The window has its color by then.
+  const show = () => {
+    if (!window.isDestroyed() && !window.isVisible()) window.show()
+  }
+  window.once('ready-to-show', show)
+  window.webContents.once('did-finish-load', show)
   window.on('closed', () => {
     if (mainWindow === window) mainWindow = null
     // The tabs that owned the sessions went with the window.
@@ -144,7 +160,9 @@ function start(): void {
     mainWindow.focus()
   })
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    await omarchyRead
+
     // One file holds the saved connections, the tabs that were open and what was run.
     const db = new DatabaseSync(join(app.getPath('userData'), 'app.db'))
     // A write-ahead log: a save then waits for the disk once instead of several times, which a long
@@ -154,7 +172,7 @@ function start(): void {
     const store = new ConnectionStore(db)
     const tabs = new TabStore(db)
     const history = new HistoryStore(db)
-    registerIpc({ store, tabs, history, host, updater, window: () => mainWindow })
+    registerIpc({ store, tabs, history, host, updater, omarchy, window: () => mainWindow })
     installMenu()
     createWindow()
     // Later, because the installer that started this version may still be finishing.

@@ -103,14 +103,14 @@ const theme = EditorView.theme({
   '.cm-textfield': {
     backgroundColor: 'var(--background)',
     border: '1px solid var(--input)',
-    borderRadius: '4px',
+    borderRadius: 'var(--radius-small)',
     color: 'var(--foreground)',
   },
   '.cm-button': {
     backgroundImage: 'none',
     backgroundColor: 'var(--secondary)',
     border: '1px solid var(--border)',
-    borderRadius: '4px',
+    borderRadius: 'var(--radius-small)',
     color: 'var(--foreground)',
   },
 })

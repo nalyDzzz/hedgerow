@@ -92,6 +92,28 @@ export interface SessionInfo {
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
+/** The colors that are used of an Omarchy theme. */
+export type OmarchyColor = 'background' | 'foreground' | 'green' | 'yellow' | 'orange' | 'blue' | 'magenta'
+
+/** The look of the desktop on Omarchy, the Linux desktop, which the app takes on when it matches the system. */
+export interface OmarchyTheme {
+  mode: 'light' | 'dark'
+  /** Each as `#rrggbb`. */
+  colors: Record<OmarchyColor, string>
+  /** How round the corners of windows are, in pixels. */
+  radius: number
+  /** The name of the monospace font, when it is known. */
+  font: string | null
+}
+
+/** The colors the window itself is drawn with, around and behind the page. */
+export interface WindowColors {
+  window: string
+  titleBar: string
+  /** The window buttons, where the title bar has them. */
+  symbols: string
+}
+
 /**
  * A query tab as it is kept while the app is closed: what it was set to run, without its results.
  * Nor the values given for its parameters, which are kept in memory only.
@@ -304,7 +326,14 @@ export interface AppApi {
   }
   window: {
     /** Keeps native window chrome in step with the app theme. */
-    setTheme(mode: ThemeMode, titleBar: { background: string; symbols: string }): Promise<void>
+    setTheme(mode: ThemeMode, colors: WindowColors): Promise<void>
+  }
+  /** The desktop the app runs on. Known before the first frame is drawn, so that it is drawn in the right colors. */
+  desktop: {
+    /** Its theme when the page was loaded. Null anywhere but on Omarchy. */
+    omarchy: OmarchyTheme | null
+    /** Calls `listener` whenever that theme changes. */
+    onOmarchyChange(listener: (theme: OmarchyTheme) => void): void
   }
   tabs: {
     /** The query tabs that were open when the app last closed. */
@@ -350,12 +379,16 @@ export type IpcEnvelope<T> =
   | { ok: true; value: T }
   | { ok: false; error: { message: string; code?: string } }
 
+/** The groups of the API that are calls and nothing else. `platform` and `desktop` are made by the preload script. */
+export type ApiCalls = Omit<AppApi, 'platform' | 'desktop'>
+
+/** Answers at once with the theme on Omarchy, and carries each change to it. */
+export const OMARCHY_CHANNEL = 'desktop:omarchy'
+
 /** `connections.list` -> `"connections:list"` */
 export type ApiChannel = {
-  [G in keyof AppApi]: AppApi[G] extends object
-    ? { [M in keyof AppApi[G]]: `${G & string}:${M & string}` }[keyof AppApi[G]]
-    : never
-}[keyof AppApi]
+  [G in keyof ApiCalls]: { [M in keyof ApiCalls[G]]: `${G & string}:${M & string}` }[keyof ApiCalls[G]]
+}[keyof ApiCalls]
 
 export const API_CHANNELS = [
   'connections:list',

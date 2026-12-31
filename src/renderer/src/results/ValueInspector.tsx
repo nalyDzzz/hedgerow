@@ -104,7 +104,7 @@ export function ValueInspector({
                 <button
                   key={label}
                   className={cn(
-                    'h-5 rounded-[4px] px-1.5',
+                    'h-5 rounded-sm px-1.5',
                     active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground',
                   )}
                   aria-pressed={active}

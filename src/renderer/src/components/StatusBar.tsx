@@ -5,7 +5,7 @@ import { useUpdates } from '@/updates'
 
 function Key({ children }: { children: string }) {
   return (
-    <kbd className="rounded-[3px] border border-border bg-background px-1 font-sans text-[10.5px] text-muted-foreground">
+    <kbd className="rounded-sm border border-border bg-background px-1 font-sans text-[10.5px] text-muted-foreground">
       {children}
     </kbd>
   )
