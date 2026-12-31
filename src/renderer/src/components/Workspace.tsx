@@ -48,7 +48,7 @@ function TabStrip() {
   const active = tabs.find((tab) => tab.id === activeTabId)
 
   return (
-    <div className="flex h-9 shrink-0 items-end gap-px overflow-x-auto border-b border-border bg-card pl-1.5 pr-1" role="tablist">
+    <div className="flex h-9 shrink-0 items-end gap-px overflow-x-auto overflow-y-hidden border-b border-border bg-card pl-1.5 pr-1" role="tablist">
       {tabs.map((tab) => {
         const selected = tab.id === activeTabId
         const connection = connections.find((each) => each.id === tab.connectionId)
@@ -164,11 +164,12 @@ function ExplainButton({ tab }: { tab: Tab }) {
         variant="ghost"
         disabled={tab.running}
         className="rounded-r-none pr-1.5"
+        aria-label="Explain"
         title="Show how the database would run the statement under the cursor, or the selection, without running it"
         onClick={() => (explainCurrentStatement(false), focusEditor())}
       >
         <ListTree />
-        Explain
+        <span className="@max-xl:hidden">Explain</span>
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -316,7 +317,7 @@ function Toolbar({ tab }: { tab: Tab }) {
   const buttons = !readOnly && (manual || tab.transaction)
   const note = tab.transactionNote
   return (
-    <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border bg-background px-2">
+    <div className="flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-background px-2 [scrollbar-width:none]">
       {tab.running ? (
         <Button variant="danger" onClick={() => void cancel(tab.id)} disabled={tab.cancelRequested}>
           <Square />
@@ -375,11 +376,12 @@ function Toolbar({ tab }: { tab: Tab }) {
       <div className="flex-1" />
       <Button
         variant="ghost"
+        aria-label="History"
         title={`The statements run on this connection (${HISTORY_SHORTCUT})`}
         onClick={() => useHistory.getState().show(tab.connectionId)}
       >
         <History />
-        History
+        <span className="@max-xl:hidden">History</span>
       </Button>
     </div>
   )
@@ -391,7 +393,7 @@ export function Workspace({ tab }: { tab: Tab }) {
   const [editorHeight, setEditorHeight] = useState(() => Number(localStorage.getItem(EDITOR_HEIGHT_KEY)) || 240)
 
   return (
-    <div className="flex h-full min-w-0 flex-col">
+    <div className="@container flex h-full min-w-0 flex-col">
       <TabStrip />
       <Toolbar tab={tab} />
       <div className="shrink-0" style={{ height: editorHeight }}>

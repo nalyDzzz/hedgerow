@@ -26,8 +26,9 @@ function createWindow(): void {
     title: APP_NAME,
     width: 1360,
     height: 860,
-    minWidth: 900,
-    minHeight: 560,
+    // A tiling window manager gives a window the room it has. Asked for more, the page
+    // would be laid out wider than the window and cut off at its edge.
+    ...(process.platform === 'linux' ? { minWidth: 480, minHeight: 320 } : { minWidth: 900, minHeight: 560 }),
     show: false,
     // macOS takes the icon from the app bundle; elsewhere the window carries it.
     ...(process.platform === 'darwin' ? {} : { icon: windowIcon }),

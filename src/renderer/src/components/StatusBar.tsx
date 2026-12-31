@@ -30,7 +30,7 @@ export function StatusBar() {
     <footer className="flex h-6 shrink-0 items-center gap-3 border-t border-border bg-card px-3 text-[11.5px] text-muted-foreground">
       <span className="truncate">{status}</span>
       <div className="flex-1" />
-      <span className="flex shrink-0 items-center gap-1">
+      <span className="flex shrink-0 items-center gap-1 max-[900px]:hidden">
         <Key>{MOD}</Key>
         <Key>Enter</Key>
         <span className="mr-2">Run</span>

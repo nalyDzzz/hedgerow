@@ -530,7 +530,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border bg-card pl-2 pr-1.5 text-[12px]">
+      <div className="flex h-8 shrink-0 items-center gap-2 overflow-x-auto border-b border-border bg-card pl-2 pr-1.5 text-[12px] [scrollbar-width:none]">
         {tab.results.length > 1 && (
           <div className="flex items-center gap-0.5" role="tablist" aria-label="Results">
             {tab.results.map((item, index) => (
@@ -687,9 +687,9 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
                 : editing.cannotAdd
             }
           >
-            <Button size="sm" variant="ghost" disabled={!editing.adding} onClick={addRowHere}>
+            <Button size="sm" variant="ghost" aria-label="Add row" disabled={!editing.adding} onClick={addRowHere}>
               <Plus />
-              Add row
+              <span className="@max-2xl:hidden">Add row</span>
             </Button>
           </span>
         )}
@@ -711,7 +711,7 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
           className="flex shrink-0 items-center gap-1.5 text-muted-foreground"
           title="How many rows a statement shows at a time, and a page holds. Applies from the next run or page."
         >
-          Limit
+          <span className="@max-2xl:sr-only">Limit</span>
           <select
             value={tab.rowLimit}
             onChange={(event) => setRowLimit(tab.id, Number(event.target.value))}

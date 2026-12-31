@@ -84,7 +84,8 @@ export function App() {
     <div className="flex h-full flex-col">
       <TitleBar />
       <div className="flex min-h-0 flex-1">
-        <div className="shrink-0" style={{ width: sidebarWidth }}>
+        {/* In a narrow window, such as a tile beside another, the tabs keep most of the room. */}
+        <div className="shrink-0" style={{ width: `min(${sidebarWidth}px, 40vw)` }}>
           <Sidebar />
         </div>
         <ResizeHandle

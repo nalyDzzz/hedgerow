@@ -79,7 +79,7 @@ export function FindBar({
       <Search className={cn('size-3.5 shrink-0', find ? 'text-foreground' : 'text-faint')} />
       <div
         className={cn(
-          'flex h-6 w-[240px] shrink-0 items-center rounded-sm border bg-background focus-within:border-ring',
+          'flex h-6 w-[240px] min-w-[120px] items-center rounded-sm border bg-background focus-within:border-ring',
           find ? 'border-border-strong' : 'border-border',
         )}
       >

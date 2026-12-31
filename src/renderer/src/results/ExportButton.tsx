@@ -105,9 +105,16 @@ export function ExportButton({
         }}
       >
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="shrink-0" disabled={disabled} title="Save these rows to a file">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0"
+            disabled={disabled}
+            aria-label="Export"
+            title="Save these rows to a file"
+          >
             <Download />
-            Export
+            <span className="@max-2xl:hidden">Export</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent

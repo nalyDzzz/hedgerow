@@ -11,7 +11,7 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
       <DialogPrimitive.Overlay className="no-drag fixed inset-0 z-50 bg-black/45" />
       <DialogPrimitive.Content
         className={cn(
-          'no-drag fixed left-1/2 top-1/2 z-50 w-[460px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-popover text-popover-foreground shadow-popover outline-none',
+          'no-drag fixed left-1/2 top-1/2 z-50 max-h-[calc(100vh-32px)] w-[460px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-popover text-popover-foreground shadow-popover outline-none',
           className,
         )}
         {...props}

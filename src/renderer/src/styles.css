@@ -214,8 +214,8 @@
   [data-platform='darwin'] .titlebar {
     --chrome-left: 78px;
   }
-  [data-platform='win32'] .titlebar,
-  [data-platform='linux'] .titlebar {
+  /* On Linux the desktop says which buttons a window has, and a tiling one may say none. */
+  [data-platform='win32'] .titlebar {
     --chrome-right: 140px;
   }
 
