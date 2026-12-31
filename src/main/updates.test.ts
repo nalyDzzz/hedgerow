@@ -65,6 +65,8 @@ describe('choosing the installer', () => {
     expect(installerSuffix('darwin', 'arm64')).toBe('-mac-arm64.dmg')
     expect(installerSuffix('darwin', 'x64')).toBe('-mac-x64.dmg')
     expect(installerSuffix('linux', 'x64')).toBe('-linux-x86_64.AppImage')
+    expect(installerSuffix('linux', 'x64', 'pacman')).toBe('-linux-x64.pacman')
+    expect(installerSuffix('linux', 'x64', 'deb')).toBe('-linux-x86_64.AppImage')
   })
 
   it('offers none where there is no build', () => {

@@ -1,12 +1,13 @@
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { app, dialog, ipcMain, nativeTheme, shell, type BrowserWindow } from 'electron'
-import type { AppApi, ChosenCertificate, ConnectionInput, IpcEnvelope } from '@shared/api'
+import { OMARCHY_CHANNEL, type ApiCalls, type ChosenCertificate, type ConnectionInput, type IpcEnvelope } from '@shared/api'
 import type { ConnectionParams } from '@shared/driver'
 import type { ConnectionStore } from './connection-store'
 import type { DriverHost } from './driver-host-client'
 import { Files } from './files'
 import { recordRan, type HistoryStore } from './history-store'
+import type { Omarchy } from './omarchy'
 import type { TabStore } from './tab-store'
 import type { Updater } from './updater'
 
@@ -16,6 +17,7 @@ interface Context {
   history: HistoryStore
   host: DriverHost
   updater: Updater
+  omarchy: Omarchy
   window(): BrowserWindow | null
 }
 
@@ -73,9 +75,9 @@ async function chooseCertificate(window: BrowserWindow | null): Promise<ChosenCe
   }
 }
 
-export function registerIpc({ store, tabs, history, host, updater, window }: Context): void {
+export function registerIpc({ store, tabs, history, host, updater, omarchy, window }: Context): void {
   const files = new Files({ dialog, shell, window })
-  const api: Omit<AppApi, 'platform'> = {
+  const api: ApiCalls = {
     connections: {
       list: async () => store.list(),
       save: async (input) => store.save(input),
@@ -92,6 +94,7 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
           return { ok: false, message: (error as Error).message }
         }
       },
+      keepsPasswords: async () => store.keepsPasswords(),
       chooseCertificate: () => chooseCertificate(window()),
     },
 
@@ -141,12 +144,14 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
     },
 
     window: {
-      setTheme: async (mode, titleBar) => {
+      setTheme: async (mode, colors) => {
         nativeTheme.themeSource = mode
+        // What shows for a moment where the page has not been drawn yet, as when a window is made larger.
+        window()?.setBackgroundColor(colors.window)
         if (process.platform !== 'darwin') {
           window()?.setTitleBarOverlay({
-            color: titleBar.background,
-            symbolColor: titleBar.symbols,
+            color: colors.titleBar,
+            symbolColor: colors.symbols,
             height: TITLE_BAR_HEIGHT,
           })
         }
@@ -178,6 +183,10 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
       open: (request) => files.open(request),
     },
   }
+
+  ipcMain.on(OMARCHY_CHANNEL, (event) => {
+    event.returnValue = omarchy.theme()
+  })
 
   for (const [group, methods] of Object.entries(api)) {
     for (const [name, method] of Object.entries(methods)) {

@@ -38,6 +38,8 @@ export interface CheckContext {
   /** `process.platform` and the processor of the machine, which decide which installer to offer. */
   platform: string
   arch: string
+  /** How this copy was packaged, when a Linux package manager installed it. See `packageType`. */
+  packaged?: string | null
   /** Whether this copy of the app can put a new version in place of itself. See `update-install.ts`. */
   canInstall: boolean
 }
@@ -69,10 +71,12 @@ export function isNewer(candidate: string, current: string): boolean {
  * How the installer for a system ends its file name. This mirrors
  * `artifactName` in electron-builder.yml and the targets built there.
  */
-export function installerSuffix(platform: string, arch: string): string | null {
+export function installerSuffix(platform: string, arch: string, packaged?: string | null): string | null {
   // The Windows build is 64-bit Intel, which Windows on ARM runs as well.
   if (platform === 'win32') return '-win-x64.exe'
   if (platform === 'darwin') return arch === 'arm64' ? '-mac-arm64.dmg' : '-mac-x64.dmg'
+  // An AppImage beside a copy that pacman installed would be a second one, so that copy is offered a package.
+  if (platform === 'linux' && arch === 'x64' && packaged === 'pacman') return '-linux-x64.pacman'
   if (platform === 'linux' && arch === 'x64') return '-linux-x86_64.AppImage'
   return null
 }
@@ -97,7 +101,7 @@ function text(value: unknown): string {
 
 function describe(release: Record<string, unknown>, version: string, context: CheckContext): AvailableUpdate {
   const page = text(release.html_url)
-  const suffix = installerSuffix(context.platform, context.arch)
+  const suffix = installerSuffix(context.platform, context.arch, context.packaged)
   const assets = (Array.isArray(release.assets) ? (release.assets as Record<string, unknown>[]) : []).filter(
     (asset) => text(asset?.browser_download_url).startsWith(`${RELEASES_URL}download/`),
   )

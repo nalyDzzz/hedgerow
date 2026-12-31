@@ -3,12 +3,12 @@ import { ArrowDownToLine, Lock, Monitor, Moon, RotateCw, Sun } from 'lucide-reac
 import type { ThemeMode } from '@shared/api'
 import { APP_NAME } from '@shared/app'
 import { Button } from '@/components/ui/button'
-import { getThemeMode, setThemeMode } from '@/lib/theme'
+import { getThemeMode, onOmarchy, setThemeMode } from '@/lib/theme'
 import { READ_ONLY_NOTE, useActiveConnection, useActiveTab } from '@/store'
 import { useAnnouncedUpdate, useUpdateDownload, useUpdates } from '@/updates'
 
 const THEMES: { mode: ThemeMode; label: string; icon: typeof Sun }[] = [
-  { mode: 'system', label: 'Match system', icon: Monitor },
+  { mode: 'system', label: onOmarchy ? 'Match Omarchy' : 'Match system', icon: Monitor },
   { mode: 'light', label: 'Light', icon: Sun },
   { mode: 'dark', label: 'Dark', icon: Moon },
 ]
@@ -40,7 +40,7 @@ function ThemeToggle() {
     <Button
       variant="ghost"
       size="icon"
-      title={`Theme: ${current.label}. Click for ${next.label.toLowerCase()}.`}
+      title={`Theme: ${current.label}. Click for ${next.label}.`}
       aria-label={`Theme: ${current.label}`}
       onClick={() => {
         setThemeMode(next.mode)

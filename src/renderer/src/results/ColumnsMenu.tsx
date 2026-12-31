@@ -183,10 +183,11 @@ export function ColumnsMenu({ columns, keys, arranged, drawn, open, onOpenChange
           variant="ghost"
           size="sm"
           className={cn('shrink-0', open && 'bg-muted text-foreground')}
+          aria-label="Columns"
           title={`Hide, move and pin columns, or find one (${shortcut(MOD, 'F12')})`}
         >
           <Columns3 />
-          Columns
+          <span className="@max-2xl:hidden">Columns</span>
           {shownCount < columns.length && (
             // As in DataGrip, the button says when some columns are out of sight.
             <span className="font-normal text-faint">{formatCount(columns.length - shownCount)} hidden</span>

@@ -48,7 +48,28 @@ mac:
         - x64
 
 linux:
-  icon: build/icon.png
+  icon: build/icons
   category: Development
+  # pacman shows this line as the description, and drops the longer one that comes after it.
+  synopsis: An open-source, cross-platform SQL client
+  maintainer: Hedgerow contributors
+  desktop:
+    entry:
+      GenericName: SQL Client
+      Keywords: sql;database;mysql;query;
+      # What a window says it belongs to, so that its icon and name are found.
+      StartupWMClass: hedgerow
   target:
     - AppImage
+    - pacman
+
+# For Arch Linux and what is built on it, such as Omarchy.
+pacman:
+  # The defaults name packages that Arch no longer has. These are what the app links to or starts,
+  # and CI installs the package on Arch to see that they are enough.
+  depends:
+    - alsa-lib
+    - gtk3
+    - libsecret
+    - nss
+    - xdg-utils

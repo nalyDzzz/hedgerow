@@ -207,7 +207,7 @@ export function PlanView({ plan, sql }: { plan: QueryPlan; sql: string }) {
               aria-pressed={on}
               onClick={() => setRaw(label !== 'Tree')}
               className={cn(
-                'h-5 rounded-[4px] px-2 text-[11.5px]',
+                'h-5 rounded-sm px-2 text-[11.5px]',
                 on ? 'bg-tint-soft font-medium text-foreground' : 'text-muted-foreground hover:bg-muted',
               )}
             >
@@ -389,8 +389,8 @@ export function PlanView({ plan, sql }: { plan: QueryPlan; sql: string }) {
           </div>
           {selected && (
             <>
-              <ResizeHandle axis="x" reverse value={detailsWidth} min={220} max={700} onChange={setDetailsWidth} />
-              <div className="shrink-0" style={{ width: detailsWidth }}>
+              <ResizeHandle axis="x" reverse min={220} max={700} onChange={setDetailsWidth} />
+              <div className="shrink-0" style={{ width: `min(${detailsWidth}px, max(70%, 100% - 240px))` }}>
                 <StepDetails step={selected.step} measured={plan.measured} />
               </div>
             </>

@@ -2,7 +2,8 @@
  * Regenerates the icon files in build/ from the SVG artwork. Run with `pnpm icons`.
  *
  *   icon.ico      Windows. The simplified drawing up to 24 px, the master above that.
- *   icon.png      Linux, and the window icon on Windows and Linux.
+ *   icon.png      The window icon on Windows and Linux.
+ *   icons/        Linux, one file per size: a launcher looks for them in folders by size.
  *   icon-mac.png  macOS, with the margin Apple's icon grid expects.
  *
  * Electron does the rasterising, so no image library is needed.
@@ -99,6 +100,11 @@ async function main() {
   // Windows expects the 256 px image PNG-compressed.
   entries.push({ size: 256, data: await png('icon.svg', 256) })
   write('icon.ico', icoFile(entries))
+
+  fs.mkdirSync(path.join(BUILD, 'icons'), { recursive: true })
+  for (const size of [16, 24, 32, 48, 64, 128, 256, 512]) {
+    write(`icons/${size}x${size}.png`, await png(size <= 24 ? 'icon-small.svg' : 'icon.svg', size))
+  }
 
   write('icon.png', await png('icon.svg', 1024))
   // Apple's grid puts an 824 px shape in the middle of a 1024 px canvas.

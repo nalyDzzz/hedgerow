@@ -158,9 +158,10 @@ be added without touching the UI.
   without running it, so Explain works there only for one that reads. There is nothing to commit, so there is no
   manual commit mode either. The title bar and the connection's tabs show a lock. A stored procedure can still
   start a read-write transaction of its own, so for a guarantee, also connect as a user that may only read
-- A notice when a newer version is out. On Windows and Linux it downloads the update, checks it, and
-  installs it when you say so
-- Light and dark themes
+- A notice when a newer version is out. On Windows, and from the AppImage on Linux, it downloads the
+  update, checks it, and installs it when you say so
+- Light and dark themes, and on [Omarchy](https://omarchy.org) the desktop's own: its colors, corners and
+  font, changing when it does
 
 Values are shown exactly as stored: large integers and decimals keep every digit, and dates are not
 shifted into your timezone.
@@ -178,7 +179,8 @@ Download the latest version from the [releases page](https://github.com/nalyDzzz
 | Windows | `Hedgerow-…-win-x64.exe` |
 | macOS, Apple silicon | `Hedgerow-…-mac-arm64.dmg` |
 | macOS, Intel | `Hedgerow-…-mac-x64.dmg` |
-| Linux | `Hedgerow-…-linux-x86_64.AppImage` |
+| Omarchy, Arch Linux | `Hedgerow-…-linux-x64.pacman` |
+| Other Linux | `Hedgerow-…-linux-x86_64.AppImage` |
 
 The builds are not code-signed yet ([#7](https://github.com/nalyDzzz/hedgerow/issues/7)), so each system
 asks for one extra step the first time:
@@ -187,17 +189,32 @@ asks for one extra step the first time:
 - **macOS:** the first launch is blocked. Open **System Settings → Privacy & Security** and choose
   **Open Anyway**. If that button does not appear, run
   `xattr -dr com.apple.quarantine /Applications/Hedgerow.app` in Terminal.
-- **Linux:** make the file executable with `chmod +x`, then run it. On Ubuntu 23.10 and later an AppImage
+- **Omarchy and Arch Linux:** install the package with `sudo pacman -U` and the path to the file. Hedgerow is
+  then in the app launcher, and `hedgerow` starts it from a terminal. `sudo pacman -R hedgerow` removes it.
+- **Other Linux:** make the file executable with `chmod +x`, then run it. On Ubuntu 23.10 and later an AppImage
   may stop with a sandbox error; starting it with `--no-sandbox` works around that, at the cost of turning
   Chromium's sandbox off.
 
 Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
 
+### On Omarchy and other Linux desktops
+
+On Omarchy, Hedgerow takes on the theme: its colors, how round Hyprland draws windows, and the font picked with
+`omarchy font set`. It follows a change to any of them while it runs. A color that would be hard to read on the
+theme's background is made lighter or darker until it is not. Two things stay Hedgerow's own: the color of a
+connection, and the colors that warn. The button in the top right corner goes from **Match Omarchy** to
+Hedgerow's own light and dark themes and back.
+
+Passwords are encrypted with a key kept in the system's keyring, on Hyprland, Sway and other window managers
+as on GNOME: GNOME Keyring, KeePassXC or anything else that offers the Secret Service. On KDE it is KWallet.
+With none of them running, a password is held until Hedgerow closes, and the window for a connection says so.
+To pick the storage yourself, start Hedgerow with Chromium's `--password-store`.
+
 ### Updates
 
 Hedgerow tells you when a newer version is out. Nothing is downloaded or installed until you choose it.
 
-- **Windows and Linux:** **Download and install** fetches the new version and checks it against the
+- **Windows and the AppImage:** **Download and install** fetches the new version and checks it against the
   SHA-256 checksum published with the release. Then **Restart now** closes Hedgerow, installs the update and
   opens it again, or **Later** installs it the next time you close Hedgerow. Your saved connections are kept,
   and so are your open tabs and their SQL. Results are not, and the notice says what else a restart would lose,
@@ -205,6 +222,8 @@ Hedgerow tells you when a newer version is out. Nothing is downloaded or install
 - **macOS:** the notice hands the new `.dmg` to your browser, and you replace the app yourself. Installing
   from inside the app waits for a signed build
   ([#28](https://github.com/nalyDzzz/hedgerow/issues/28)).
+- **The package for Arch Linux:** the notice hands the new package to your browser, and `sudo pacman -U` installs
+  it over the old one.
 - A copy that was not put in place by the installer, such as an unpacked folder on Windows or an AppImage in
   a folder you cannot write to, also gets the download through the browser.
 
@@ -249,11 +268,12 @@ pnpm dist
 ```
 
 This builds an installer for the operating system you run it on and puts it in `dist/`: an `.exe` setup on
-Windows, a `.dmg` on macOS, an AppImage on Linux. `pnpm package` builds the app unpacked instead, which is
+Windows, a `.dmg` on macOS, an AppImage and a pacman package on Linux. The package takes `bsdtar`, which Arch
+has and Ubuntu has in `libarchive-tools`. `pnpm package` builds the app unpacked instead, which is
 quicker when you only want to try the packaged build.
 
 `pnpm smoke` then starts the packaged app and checks that it works. CI does this on all three systems for
-every change.
+every change. It also installs the pacman package on a bare Arch Linux, with `scripts/check-arch-package.sh`.
 
 ### Making a release
 
@@ -315,7 +335,8 @@ The app is [Electron](https://www.electronjs.org) with TypeScript throughout.
 | `src/renderer` | The UI: React, Tailwind, CodeMirror, TanStack Table |
 | `build` | The icon artwork (`icon.svg`, and `icon-small.svg` for tiny sizes) and the icon files made from it |
 
-After changing the icon artwork, run `pnpm icons` to regenerate the `.ico` and `.png` files.
+After changing the icon artwork, run `pnpm icons` to regenerate the `.ico` and `.png` files, those in `build/icons`
+among them.
 
 Database connections live in a separate process (`src/main/driver-host.ts`), so a slow query or a huge
 result never freezes the window. The UI has no direct access to Node or to passwords.
