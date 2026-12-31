@@ -92,6 +92,7 @@ export function registerIpc({ store, tabs, history, host, updater, window }: Con
           return { ok: false, message: (error as Error).message }
         }
       },
+      keepsPasswords: async () => store.keepsPasswords(),
       chooseCertificate: () => chooseCertificate(window()),
     },
 

@@ -225,6 +225,8 @@ export interface AppApi {
     save(input: ConnectionInput): Promise<SavedConnection>
     remove(id: string): Promise<void>
     test(input: ConnectionInput): Promise<TestResult>
+    /** False when the system has nothing to encrypt a password with. One is then held only until the app closes. */
+    keepsPasswords(): Promise<boolean>
     /** Asks for a file of certificate authorities and reads the certificates in it. */
     chooseCertificate(): Promise<ChosenCertificate>
   }
@@ -360,6 +362,7 @@ export const API_CHANNELS = [
   'connections:save',
   'connections:remove',
   'connections:test',
+  'connections:keepsPasswords',
   'connections:chooseCertificate',
   'sessions:open',
   'sessions:close',

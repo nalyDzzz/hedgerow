@@ -8,12 +8,17 @@ import { ConnectionStore } from './connection-store'
 import { DriverHost } from './driver-host-client'
 import { HistoryStore } from './history-store'
 import { registerIpc, TITLE_BAR_HEIGHT } from './ipc'
+import { passwordStore } from './keyring'
 import { TabStore } from './tab-store'
 import { installerFor, UPDATED_ARGUMENT } from './update-install'
 import { Updater } from './updater'
 
 let mainWindow: BrowserWindow | null = null
 const host = new DriverHost()
+
+// Read by Chromium as it starts, so it has to be said before the app is ready.
+const keyring = passwordStore(process.platform, process.env, app.commandLine.hasSwitch('password-store'))
+if (keyring) app.commandLine.appendSwitch('password-store', keyring)
 
 function createWindow(): void {
   const dark = nativeTheme.shouldUseDarkColors

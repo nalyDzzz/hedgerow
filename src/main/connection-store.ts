@@ -147,6 +147,11 @@ export class ConnectionStore {
     return row !== undefined && row.keep_history !== 0
   }
 
+  /** Whether a password outlasts the app. Without credential storage it is held only until quit. */
+  keepsPasswords(): boolean {
+    return safeStorage.isEncryptionAvailable()
+  }
+
   /** The stored password, for testing an edited connection whose password field was left alone. */
   passwordFor(id: string): string {
     const row = this.row(id)

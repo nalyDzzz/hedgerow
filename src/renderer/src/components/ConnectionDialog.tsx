@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Check, CircleAlert, CircleCheck, LoaderCircle } from 'lucide-react'
 import type { ConnectionInput, SavedConnection, TestResult } from '@shared/api'
 import { DRIVER_INFO, type DriverId, type TlsMode } from '@shared/driver'
@@ -56,6 +56,8 @@ function ConnectionForm({ editing, onDone }: { editing?: SavedConnection; onDone
   const [test, setTest] = useState<TestState>({ status: 'idle' })
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [keepsPasswords, setKeepsPasswords] = useState(true)
+  useEffect(() => void window.api.connections.keepsPasswords().then(setKeepsPasswords), [])
 
   const portNumber = Number(port)
   const valid = host.trim() !== '' && Number.isInteger(portNumber) && portNumber > 0 && portNumber < 65536
@@ -119,7 +121,10 @@ function ConnectionForm({ editing, onDone }: { editing?: SavedConnection; onDone
         <span className="absolute inset-x-0 top-0 h-0.5 rounded-t-lg bg-tint" />
         <DialogTitle>{editing ? 'Edit connection' : 'New connection'}</DialogTitle>
         <DialogDescription className="mt-1">
-          Saved on this computer. The password is encrypted with your system keychain.
+          {keepsPasswords
+            ? 'Saved on this computer. The password is encrypted with your system keychain.'
+            : 'Saved on this computer, except for the password. This system has no keychain running to encrypt it ' +
+              'with, so it is forgotten when Hedgerow closes.'}
         </DialogDescription>
       </div>
 
