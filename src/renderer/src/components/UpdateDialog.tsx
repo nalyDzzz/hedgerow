@@ -104,10 +104,13 @@ function GetTheUpdate({ available, download }: { available: AvailableUpdate; dow
     return (
       <>
         <p className="mt-2.5 text-[12px] leading-snug text-muted-foreground">
-          {installer
-            ? `Download fetches ${installer.name} with your browser. Run it to replace this version. ` +
-              'Your saved connections are kept.'
-            : 'There is no ready-made download for this system. The release page has the others, and the source.'}
+          {installer?.name.endsWith('.pacman')
+            ? `Download fetches ${installer.name} with your browser. Install it with "sudo pacman -U" and the path ` +
+              'to that file. Your saved connections are kept.'
+            : installer
+              ? `Download fetches ${installer.name} with your browser. Run it to replace this version. ` +
+                'Your saved connections are kept.'
+              : 'There is no ready-made download for this system. The release page has the others, and the source.'}
         </p>
         <div className="mt-4 flex items-center gap-2">
           {skipButton}

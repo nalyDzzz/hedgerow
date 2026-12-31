@@ -13,6 +13,7 @@ import {
   downloadInstaller,
   DownloadProblem,
   installerFor,
+  packageType,
   windowsInstaller,
   type DownloadAnswer,
   type DownloadFetch,
@@ -294,5 +295,18 @@ describe('telling how this copy can be updated', () => {
   it('leaves macOS to the browser', () => {
     const executable = '/Applications/Hedgerow.app/Contents/MacOS/Hedgerow'
     expect(installerFor({ ...copy, platform: 'darwin', executable })).toBeNull()
+  })
+})
+
+describe('the kind of package this copy came in', () => {
+  it('is what the packager wrote, or nothing', () => {
+    const resources = mkdtempSync(join(tmpdir(), 'hedgerow-resources-'))
+    try {
+      expect(packageType(resources)).toBeNull()
+      writeFileSync(join(resources, 'package-type'), 'pacman\n')
+      expect(packageType(resources)).toBe('pacman')
+    } finally {
+      rmSync(resources, { recursive: true, force: true })
+    }
   })
 })

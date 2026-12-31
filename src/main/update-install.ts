@@ -21,7 +21,7 @@
  */
 import { spawn as spawnProcess, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, constants, existsSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdir, open, rename, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { REQUEST_HEADERS } from './updates'
@@ -239,6 +239,18 @@ export interface ThisCopy {
   appImage: string | undefined
   /** The arguments this copy was started with, without the program. */
   args: string[]
+}
+
+/**
+ * The kind of package this copy came in, such as `pacman`: electron-builder leaves its name in a file
+ * among the app's resources. Null for an AppImage, for other systems and when running from source.
+ */
+export function packageType(resources: string): string | null {
+  try {
+    return readFileSync(join(resources, 'package-type'), 'utf8').trim() || null
+  } catch {
+    return null
+  }
 }
 
 function writable(path: string): boolean {

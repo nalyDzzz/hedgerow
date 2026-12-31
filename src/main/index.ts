@@ -10,7 +10,7 @@ import { HistoryStore } from './history-store'
 import { registerIpc, TITLE_BAR_HEIGHT } from './ipc'
 import { passwordStore } from './keyring'
 import { TabStore } from './tab-store'
-import { installerFor, UPDATED_ARGUMENT } from './update-install'
+import { installerFor, packageType, UPDATED_ARGUMENT } from './update-install'
 import { Updater } from './updater'
 
 let mainWindow: BrowserWindow | null = null
@@ -119,6 +119,7 @@ function createUpdater(): Updater {
       platform: process.platform,
       // An Intel build on an Apple silicon Mac should be offered the build made for that Mac.
       arch: app.runningUnderARM64Translation ? 'arm64' : process.arch,
+      packaged: app.isPackaged ? packageType(process.resourcesPath) : null,
     },
     fetchFile: fetch,
     installer: installerFor({

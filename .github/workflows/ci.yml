@@ -84,6 +84,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install what the pacman package is made with
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes libarchive-tools
       - run: pnpm dist
       - name: Check the macOS signatures
         if: runner.os == 'macOS'
@@ -105,6 +108,11 @@ jobs:
       - name: Launch the packaged app (Linux needs a virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run -a pnpm smoke
+      - name: Install the pacman package on Arch Linux
+        if: runner.os == 'Linux'
+        run: >-
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro"
+          archlinux sh /scripts/check-arch-package.sh
       - name: Keep the launch screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -120,6 +128,7 @@ jobs:
             dist/*.exe
             dist/*.dmg
             dist/*.AppImage
+            dist/*.pacman
           if-no-files-found: error
           retention-days: 7
 
