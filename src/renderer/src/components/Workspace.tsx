@@ -389,6 +389,10 @@ function Toolbar({ tab }: { tab: Tab }) {
 
 const EDITOR_HEIGHT_KEY = 'editorHeight'
 
+/** The least height of the editor, and what the rest of the window keeps for itself, results included. */
+const EDITOR_MIN = 80
+const EDITOR_SPARES = 260
+
 export function Workspace({ tab }: { tab: Tab }) {
   const [editorHeight, setEditorHeight] = useState(() => Number(localStorage.getItem(EDITOR_HEIGHT_KEY)) || 240)
 
@@ -396,15 +400,18 @@ export function Workspace({ tab }: { tab: Tab }) {
     <div className="@container flex h-full min-w-0 flex-col">
       <TabStrip />
       <Toolbar tab={tab} />
-      <div className="shrink-0" style={{ height: editorHeight }}>
+      {/* In a short window, such as a tile above another, the results keep some of the room. */}
+      <div
+        className="shrink-0"
+        style={{ height: `min(${editorHeight}px, max(${EDITOR_MIN}px, 100vh - ${EDITOR_SPARES}px))` }}
+      >
         <SqlEditor tab={tab} />
       </div>
       <ResizeHandle
         axis="y"
-        value={editorHeight}
-        min={80}
-        max={Math.max(120, window.innerHeight - 260)}
-        onChange={(height) => {
+        min={EDITOR_MIN}
+        onChange={(dragged) => {
+          const height = Math.min(dragged, Math.max(EDITOR_MIN, window.innerHeight - EDITOR_SPARES))
           setEditorHeight(height)
           localStorage.setItem(EDITOR_HEIGHT_KEY, String(height))
         }}

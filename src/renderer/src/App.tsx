@@ -90,7 +90,6 @@ export function App() {
         </div>
         <ResizeHandle
           axis="x"
-          value={sidebarWidth}
           min={180}
           max={520}
           onChange={(width) => {

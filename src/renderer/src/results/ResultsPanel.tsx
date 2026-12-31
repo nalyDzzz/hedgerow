@@ -944,8 +944,9 @@ export function ResultsPanel({ tab }: { tab: Tab }) {
 
         {inspectorOpen && rowsResult && (
           <>
-            <ResizeHandle axis="x" reverse value={inspectorWidth} min={240} max={900} onChange={setInspectorWidth} />
-            <div className="shrink-0" style={{ width: inspectorWidth }}>
+            <ResizeHandle axis="x" reverse min={240} max={900} onChange={setInspectorWidth} />
+            {/* In a narrow window, such as a tile beside another, some of the grid stays in view. */}
+            <div className="shrink-0" style={{ width: `min(${inspectorWidth}px, max(70%, 100% - 240px))` }}>
               {recordView ? (
                 selected ? (
                   <RecordView

@@ -389,8 +389,8 @@ export function PlanView({ plan, sql }: { plan: QueryPlan; sql: string }) {
           </div>
           {selected && (
             <>
-              <ResizeHandle axis="x" reverse value={detailsWidth} min={220} max={700} onChange={setDetailsWidth} />
-              <div className="shrink-0" style={{ width: detailsWidth }}>
+              <ResizeHandle axis="x" reverse min={220} max={700} onChange={setDetailsWidth} />
+              <div className="shrink-0" style={{ width: `min(${detailsWidth}px, max(70%, 100% - 240px))` }}>
                 <StepDetails step={selected.step} measured={plan.measured} />
               </div>
             </>
