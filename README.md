@@ -209,9 +209,9 @@ asks for one extra step the first time:
   `xattr -dr com.apple.quarantine /Applications/Hedgerow.app` in Terminal.
 - **Omarchy and Arch Linux:** install the package with `sudo pacman -U` and the path to the file. Hedgerow is
   then in the app launcher, and `hedgerow` starts it from a terminal. `sudo pacman -R hedgerow` removes it.
-- **Other Linux:** make the file executable with `chmod +x`, then run it. On Ubuntu 23.10 and later an AppImage
-  may stop with a sandbox error; starting it with `--no-sandbox` works around that, at the cost of turning
-  Chromium's sandbox off.
+- **Other Linux:** make the file executable with `chmod +x`, then run it. Ubuntu 23.10 and later do not let an
+  AppImage use Chromium's sandbox, so there Hedgerow runs without it. If it stops with a sandbox error all the
+  same, start it with `--no-sandbox`.
 
 Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
 

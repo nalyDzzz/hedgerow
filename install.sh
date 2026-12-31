@@ -132,6 +132,10 @@ install_appimage() {
     *:"$bin":*) say 'Hedgerow is installed. Open it from the app launcher, or with: hedgerow' ;;
     *) say "Hedgerow is installed. Open it from the app launcher, or with: $bin/hedgerow" ;;
   esac
+  # The AppImage asks the same when it starts, and adds --no-sandbox by itself when the answer is no.
+  if ! unshare -Ur true 2>/dev/null; then
+    say "This system does not let an AppImage use Chromium's sandbox, which is how Ubuntu is set up, so Hedgerow runs without it."
+  fi
   say "To remove it: rm '$bin/hedgerow' '$data/applications/hedgerow.desktop' '$data'/icons/hicolor/*/apps/hedgerow.png"
 }
 
